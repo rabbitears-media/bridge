@@ -17,7 +17,12 @@ import (
 
 func (s *server) register(w http.ResponseWriter, r *http.Request) {
 	if _, err := s.Store.Registration(); err == nil {
-		// A server that revoked the bridge cannot say so; ask it before refusing.
+		// A server that revoked the bridge cannot say so; ask it before refusing,
+		// at most once a minute since anyone may call this.
+		if !s.dueCheck() {
+			writeError(w, http.StatusConflict, api.ErrorCodeBadRequest, "already registered")
+			return
+		}
 		registered, err := s.check(r.Context())
 		if err != nil {
 			s.Log.Warn("register: checking the current registration", "error", err)
@@ -70,6 +75,19 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 	}
 	s.poke()
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// dueCheck reports whether a minute has passed since /register last checked
+// the old registration, and if so starts the next minute.
+func (s *server) dueCheck() bool {
+	s.checkMu.Lock()
+	defer s.checkMu.Unlock()
+	now := s.now()
+	if !s.lastCheck.IsZero() && now.Sub(s.lastCheck) < time.Minute {
+		return false
+	}
+	s.lastCheck = now
+	return true
 }
 
 func validHTTPURL(raw string) bool {

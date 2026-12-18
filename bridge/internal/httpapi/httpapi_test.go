@@ -302,6 +302,26 @@ func TestRegisterChecksTheOldRegistration(t *testing.T) {
 	}
 }
 
+// Anyone can POST /register; the check it makes reaches the server at most once a minute.
+func TestRegisterChecksAtMostOnceAMinute(t *testing.T) {
+	f := newFixture(t)
+	f.register()
+	var checks int
+	f.srv.check = func(context.Context) (bool, error) { checks++; return true, nil }
+	at := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
+	f.srv.now = func() time.Time { return at }
+	for _, c := range []struct {
+		after time.Duration
+		want  int
+	}{{0, 1}, {0, 1}, {59 * time.Second, 1}, {60 * time.Second, 2}, {time.Second, 2}} {
+		at = at.Add(c.after)
+		wantError(t, f.do("POST", "/register", registerBody("AAAA-AAAA"), nil), 409, "bad_request")
+		if checks != c.want {
+			t.Fatalf("at %v: %d checks, want %d", at, checks, c.want)
+		}
+	}
+}
+
 func TestRegisterWithoutAPairingCodeIsForbidden(t *testing.T) {
 	f := newFixture(t) // no Renew: no code exists
 	wantError(t, f.do("POST", "/register", registerBody(""), nil), 400, "bad_request")

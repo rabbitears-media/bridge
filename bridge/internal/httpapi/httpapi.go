@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/rabbitears-media/bridge/bridge/api"
@@ -41,13 +42,17 @@ type server struct {
 	poke  func()
 	state func() reconcile.State
 	check func(context.Context) (registered bool, err error)
+	now   func() time.Time
 	seen  deliveries
+
+	checkMu   sync.Mutex
+	lastCheck time.Time // of the old registration, by /register
 }
 
 func newServer(d Deps) *server {
 	s := &server{
 		Deps: d, poke: func() {}, state: func() reconcile.State { return reconcile.State{} },
-		check: func(context.Context) (bool, error) { return true, nil },
+		check: func(context.Context) (bool, error) { return true, nil }, now: time.Now,
 	}
 	if d.Reconciler != nil {
 		s.poke, s.state, s.check = d.Reconciler.Poke, d.Reconciler.State, d.Reconciler.Check
