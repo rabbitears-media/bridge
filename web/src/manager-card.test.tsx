@@ -449,3 +449,32 @@ test.each(["Save", "Remove"])(
       expect(el).toHaveProperty("disabled", false);
   },
 );
+
+test.each([
+  ["Test", "POST /managers/radarr/probe"],
+  ["Save", "PUT /managers/radarr"],
+])(
+  "a %s that changes the address without a key shows the server's message",
+  async (what, route) => {
+    const message = "Enter the API key for a new address";
+    const fake = bridge([radarr], {
+      "POST /managers/radarr/probe": (b) =>
+        (b as { apiKey?: string }).apiKey
+          ? { body: probe("5.14.0") }
+          : { status: 400, body: { code: "bad_request", message } },
+      ...(route.startsWith("PUT")
+        ? { [route]: { status: 400, body: { code: "bad_request", message } } }
+        : {}),
+    });
+    const { radarr: card } = await show(fake);
+    const user = userEvent.setup();
+    if (what === "Test") {
+      await user.type(card.getByLabelText("URL"), "/new");
+      await user.click(card.getByRole("button", { name: "Test" }));
+    } else {
+      await user.click(card.getByRole("button", { name: "Save" }));
+    }
+    expect(card.getByRole("alert").textContent).toBe(message);
+    expect(card.getByLabelText("URL").getAttribute("aria-invalid")).toBe("true");
+  },
+);
