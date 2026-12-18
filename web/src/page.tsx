@@ -17,16 +17,23 @@ const STATUS_EVERY_MS = 30_000;
 export function Page({ host }: { host: Host }) {
   const [status, setStatus] = useState<Status>();
   const [managers, setManagers] = useState<Manager[]>();
-  const [error, setError] = useState<string>();
+  const [statusError, setStatusError] = useState<string>();
+  const [managersError, setManagersError] = useState<string>();
   const loadStatus = () =>
     call<Status>(host, "/status").then(
-      (s) => (setStatus(s), setError(undefined)),
-      (x) => setError(messageOf(x)),
+      (s) => (setStatus(s), setStatusError(undefined)),
+      (x) => setStatusError(messageOf(x)),
     );
   const loadManagers = () =>
-    call<Manager[]>(host, "/managers").then(setManagers, (x) => setError(messageOf(x)));
+    call<Manager[]>(host, "/managers").then(
+      (m) => (setManagers(m), setManagersError(undefined)),
+      (x) => setManagersError(messageOf(x)),
+    );
   const changed = () => void Promise.all([loadManagers(), loadStatus()]);
-  const poll = useEffectEvent(() => void loadStatus());
+  const poll = useEffectEvent(() => {
+    void loadStatus();
+    if (managersError) void loadManagers();
+  });
   const start = useEffectEvent(() => void loadManagers());
   useEffect(() => {
     start();
@@ -40,7 +47,8 @@ export function Page({ host }: { host: Host }) {
         <h1>Media managers</h1>
         <span className="sub">Radarr and Sonarr, used for requests</span>
       </div>
-      {error ? <ErrorLine message={error} /> : null}
+      {statusError ? <ErrorLine message={statusError} /> : null}
+      {managersError ? <ErrorLine message={managersError} /> : null}
       {status ? <StatusCard status={status} /> : null}
       {managers
         ? KINDS.map((kind) => (

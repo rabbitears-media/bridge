@@ -85,6 +85,7 @@ test("status is fetched again every 30 seconds", async () => {
 test("a failed status fetch is shown", async () => {
   const { host } = fakeHost({
     "GET /status": { status: 500, body: { code: "internal", message: "boom" } },
+    "GET /managers": { body: [] },
   });
   await act(async () => {
     render(<Page host={host} />);

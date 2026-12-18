@@ -1,6 +1,6 @@
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { fakeHost } from "./fake-host.ts";
 import { Page } from "./page.tsx";
 import type { components } from "./schema.gen.ts";
@@ -274,4 +274,34 @@ test("Remove names the manager's kind", async () => {
   expect(
     card.getByText("Remove Sonarr? Requests for shows will fail until it is set up again."),
   ).toBeTruthy();
+});
+
+afterEach(() => vi.useRealTimers());
+
+test("a failed managers load stays visible past a good status and is retried every 30 s", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  let down = true;
+  const fake = bridge([radarr], {
+    "GET /managers": () =>
+      down ? { status: 500, body: { message: "managers down" } } : { body: [radarr] },
+  });
+  await act(async () => {
+    render(<Page host={fake.host} />);
+  });
+  expect(screen.getByText("Connected to Rabbit Ears")).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toBe("managers down");
+  expect(screen.queryByRole("region", { name: "Radarr — movies" })).toBeNull();
+
+  await act(async () => vi.advanceTimersByTimeAsync(30_000));
+  expect(sent(fake, "GET", "/managers")).toHaveLength(2);
+  expect(screen.getByRole("alert").textContent).toBe("managers down");
+
+  down = false;
+  await act(async () => vi.advanceTimersByTimeAsync(30_000));
+  expect(sent(fake, "GET", "/managers")).toHaveLength(3);
+  expect(screen.queryByText("managers down")).toBeNull();
+  expect(screen.getByRole("region", { name: "Radarr — movies" })).toBeTruthy();
+
+  await act(async () => vi.advanceTimersByTimeAsync(30_000));
+  expect(sent(fake, "GET", "/managers")).toHaveLength(3);
 });
