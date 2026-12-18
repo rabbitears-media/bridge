@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rabbit Ears Bridge</title>
+<style>
+:root{--bg:#1c1c1e;--card:#2a2a2d;--side:#232326;--amber:#f2b33d;--text:#f2f2f7;--muted:#98989d;--ok:#5bd47a;--ctl:rgba(255,255,255,0.14)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.4 -apple-system,'SF Pro Text',system-ui,sans-serif}
+main{max-width:520px;margin:0 auto;padding:40px 24px;display:flex;flex-direction:column;gap:20px}
+h1{margin:0;font-size:22px;font-weight:700;letter-spacing:-0.3px;display:flex;align-items:center;gap:8px}
+h1 svg{color:var(--amber)}
+.sub{color:var(--muted);font-size:12px}
+.card{background:var(--card);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:12px}
+.card p{margin:0}
+.pair{font:700 32px ui-monospace,'SF Mono',monospace;letter-spacing:4px;text-align:center;padding:14px;border-radius:8px;background:var(--side);border:1px solid var(--ctl)}
+.mono{font:12px ui-monospace,'SF Mono',monospace;background:rgba(255,255,255,0.08);padding:2px 6px;border-radius:4px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ok);margin-right:6px}
+</style>
+</head>
+<body>
+<main>
+<h1><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 13 6 3M12 13l6-10"/><rect x="4" y="13" width="16" height="8" rx="2"/></svg>Rabbit Ears Bridge</h1>
+<span class="sub">Version {{.Version}}</span>
+<div class="card">
+{{if .ServerURL}}<p><span class="dot"></span>Registered with <span class="mono">{{.ServerURL}}</span></p>
+{{else}}<p>Not registered. Add this bridge in your Rabbit Ears admin under Extensions, using the address <span class="mono">{{.Address}}</span> and this pairing code:</p>
+<div class="pair">{{.Code}}</div>
+{{end}}</div>
+</main>
+</body>
+</html>
