@@ -1,0 +1,187 @@
+package manager_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/rabbitears-media/bridge/bridge/internal/manager"
+)
+
+func TestProbe(t *testing.T) {
+	for _, kind := range []string{"radarr", "sonarr"} {
+		t.Run(kind, func(t *testing.T) {
+			f, c := newFake(t, map[string]reply{
+				"GET /api/v3/system/status":  {200, `{"appName":"X","version":"5.14.0.9383"}`},
+				"GET /api/v3/qualityprofile": {200, `[{"id":4,"name":"HD-1080p","items":[]},{"id":6,"name":"Any"}]`},
+				"GET /api/v3/rootfolder":     {200, `[{"id":1,"path":"/media","accessible":true,"freeSpace":1099511627776},{"id":2,"path":"/gone","freeSpace":null}]`},
+			})
+			m, err := manager.New(kind, c, http.DefaultClient)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := m.Probe(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := &manager.Probe{
+				Version:         "5.14.0.9383",
+				QualityProfiles: []manager.Profile{{ID: 4, Name: "HD-1080p"}, {ID: 6, Name: "Any"}},
+				RootFolders:     []manager.Folder{{Path: "/media", FreeSpace: 1099511627776}, {Path: "/gone"}},
+			}
+			if !reflect.DeepEqual(p, want) {
+				t.Errorf("Probe = %+v, want %+v", p, want)
+			}
+			f.wantCalls("GET /api/v3/system/status", "GET /api/v3/qualityprofile", "GET /api/v3/rootfolder")
+		})
+	}
+}
+
+func TestRadarrSendAddsAnAbsentMovie(t *testing.T) {
+	f, c := newFake(t, map[string]reply{
+		"GET /api/v3/movie?tmdbId=603":             {200, `[]`},
+		"GET /api/v3/movie/lookup/tmdb?tmdbId=603": {200, `{"title":"The Matrix","tmdbId":603,"year":1999,"images":[{"coverType":"poster","remoteUrl":"http://x/p.jpg"}],"monitored":false}`},
+		"POST /api/v3/movie":                       {201, `{"id":42,"title":"The Matrix","tmdbId":603}`},
+	})
+	ref, err := manager.Radarr(c, http.DefaultClient).Send(context.Background(), manager.Want{TMDBID: 603, Title: "The Matrix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ref != "radarr:42" {
+		t.Errorf("ref = %q", ref)
+	}
+	f.wantCalls("GET /api/v3/movie?tmdbId=603", "GET /api/v3/movie/lookup/tmdb?tmdbId=603", "POST /api/v3/movie")
+	jsonEqual(t, "POST body", f.body("POST /api/v3/movie"), `{
+		"title":"The Matrix","tmdbId":603,"year":1999,
+		"images":[{"coverType":"poster","remoteUrl":"http://x/p.jpg"}],
+		"qualityProfileId":4,"rootFolderPath":"/media","monitored":true,
+		"minimumAvailability":"released",
+		"addOptions":{"monitor":"movieOnly","searchForMovie":true}}`)
+}
+
+func TestRadarrSendRemonitorsAndSearchesAPresentMovie(t *testing.T) {
+	f, c := newFake(t, map[string]reply{
+		"GET /api/v3/movie?tmdbId=603": {200, `[{"id":42,"tmdbId":603,"monitored":false,"hasFile":false,"sizeOnDisk":9007199254740993,"custom":{"nested":[1,{"a":null}]}}]`},
+		"PUT /api/v3/movie/42":         {202, `{"id":42}`},
+		"POST /api/v3/command":         {201, `{"id":9,"name":"MoviesSearch"}`},
+	})
+	ref, err := manager.Radarr(c, http.DefaultClient).Send(context.Background(), manager.Want{TMDBID: 603})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ref != "radarr:42" {
+		t.Errorf("ref = %q", ref)
+	}
+	f.wantCalls("GET /api/v3/movie?tmdbId=603", "PUT /api/v3/movie/42", "POST /api/v3/command")
+	put := f.rawBody("PUT /api/v3/movie/42")
+	for _, s := range []string{`"sizeOnDisk":9007199254740993`, `"custom":{"nested":[1,{"a":null}]}`, `"monitored":true`, `"hasFile":false`} {
+		if !strings.Contains(put, s) {
+			t.Errorf("PUT body %s lacks %s", put, s)
+		}
+	}
+	jsonEqual(t, "command", f.body("POST /api/v3/command"), `{"name":"MoviesSearch","movieIds":[42]}`)
+}
+
+func TestRadarrSendLeavesAMonitoredMovieWithItsFile(t *testing.T) {
+	f, c := newFake(t, map[string]reply{
+		"GET /api/v3/movie?tmdbId=603": {200, `[{"id":42,"tmdbId":603,"monitored":true,"hasFile":true}]`},
+	})
+	ref, err := manager.Radarr(c, http.DefaultClient).Send(context.Background(), manager.Want{TMDBID: 603})
+	if err != nil || ref != "radarr:42" {
+		t.Fatalf("Send = %q, %v", ref, err)
+	}
+	f.wantCalls("GET /api/v3/movie?tmdbId=603")
+}
+
+func TestRadarrSendSearchesAMonitoredMovieWithoutItsFile(t *testing.T) {
+	f, c := newFake(t, map[string]reply{
+		"GET /api/v3/movie?tmdbId=603": {200, `[{"id":42,"tmdbId":603,"monitored":true,"hasFile":false}]`},
+		"POST /api/v3/command":         {201, `{}`},
+	})
+	if _, err := manager.Radarr(c, http.DefaultClient).Send(context.Background(), manager.Want{TMDBID: 603}); err != nil {
+		t.Fatal(err)
+	}
+	f.wantCalls("GET /api/v3/movie?tmdbId=603", "POST /api/v3/command")
+}
+
+func TestRadarrSendRefusesAnUnknownMovie(t *testing.T) {
+	_, c := newFake(t, map[string]reply{
+		"GET /api/v3/movie?tmdbId=1":             {200, `[]`},
+		"GET /api/v3/movie/lookup/tmdb?tmdbId=1": {404, `{"message":"Movie with TmdbId 1 not found"}`},
+	})
+	_, err := manager.Radarr(c, http.DefaultClient).Send(context.Background(), manager.Want{TMDBID: 1})
+	wantRefused(t, err, 404, "Movie with TmdbId 1 not found")
+}
+
+func TestRadarrImported(t *testing.T) {
+	for _, hasFile := range []bool{true, false} {
+		body := `{"id":42,"hasFile":false}`
+		if hasFile {
+			body = `{"id":42,"hasFile":true}`
+		}
+		f, c := newFake(t, map[string]reply{"GET /api/v3/movie/42": {200, body}})
+		got, err := manager.Radarr(c, http.DefaultClient).Imported(context.Background(), "radarr:42", nil)
+		if err != nil || got != hasFile {
+			t.Errorf("Imported = %v, %v; want %v", got, err, hasFile)
+		}
+		f.wantCalls("GET /api/v3/movie/42")
+	}
+}
+
+func TestImportedRejectsAForeignRef(t *testing.T) {
+	for _, ref := range []string{"sonarr:42", "radarr:", "radarr:x"} {
+		if _, err := manager.Radarr(manager.Config{URL: "http://127.0.0.1:1"}, http.DefaultClient).Imported(context.Background(), ref, nil); err == nil {
+			t.Errorf("Imported(%q) succeeded", ref)
+		}
+	}
+}
+
+func TestErrors(t *testing.T) {
+	cases := []struct {
+		name    string
+		rep     reply
+		refused *manager.Refused
+	}{
+		{"message", reply{404, `{"message":"NotFound"}`}, &manager.Refused{Status: 404, Message: "NotFound"}},
+		{"validation", reply{400, `[{"propertyName":"Path","errorMessage":"Path is already configured"},{"propertyName":"RootFolderPath","errorMessage":"Root folder does not exist"}]`},
+			&manager.Refused{Status: 400, Message: "Path is already configured; Root folder does not exist"}},
+		{"bare", reply{401, ``}, &manager.Refused{Status: 401, Message: "Unauthorized"}},
+		{"unavailable", reply{503, `{"message":"busy"}`}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, c := newFake(t, map[string]reply{"GET /api/v3/system/status": tc.rep})
+			_, err := manager.Radarr(c, http.DefaultClient).Probe(context.Background())
+			if tc.refused != nil {
+				wantRefused(t, err, tc.refused.Status, tc.refused.Message)
+				return
+			}
+			var r *manager.Refused
+			if err == nil || errors.As(err, &r) || !strings.HasPrefix(err.Error(), "radarr: ") {
+				t.Errorf("err = %v, want a plain radarr error", err)
+			}
+		})
+	}
+}
+
+func TestNetworkErrorNamesTheManager(t *testing.T) {
+	_, err := manager.Radarr(manager.Config{URL: "http://127.0.0.1:1"}, http.DefaultClient).Probe(context.Background())
+	var r *manager.Refused
+	if err == nil || errors.As(err, &r) || !strings.HasPrefix(err.Error(), "radarr: ") {
+		t.Errorf("err = %v, want a plain radarr error", err)
+	}
+}
+
+func wantRefused(t *testing.T, err error, status int, msg string) {
+	t.Helper()
+	var r *manager.Refused
+	if !errors.As(err, &r) {
+		t.Fatalf("err = %v, want *Refused", err)
+	}
+	if r.Status != status || r.Message != msg {
+		t.Errorf("Refused = %+v, want {%d %q}", *r, status, msg)
+	}
+}
