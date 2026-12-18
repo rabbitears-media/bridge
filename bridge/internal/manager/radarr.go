@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 )
 
@@ -38,7 +39,7 @@ func (r *radarr) Send(ctx context.Context, w Want) (string, error) {
 			return r.refresh(ctx, m, raw)
 		}
 	}
-	return r.add(ctx, w, q)
+	return r.add(ctx, w)
 }
 
 // refresh re-monitors a movie Radarr has and searches for it when it lacks its file.
@@ -62,14 +63,20 @@ func (r *radarr) refresh(ctx context.Context, m movie, raw json.RawMessage) (str
 	return r.ref(m.ID), nil
 }
 
-func (r *radarr) add(ctx context.Context, w Want, q url.Values) (string, error) {
-	var o object
-	if err := r.do(ctx, http.MethodGet, "/api/v3/movie/lookup/tmdb", q, nil, &o); err != nil {
-		return "", refusedIf(err, http.StatusNotFound)
+func (r *radarr) add(ctx context.Context, w Want) (string, error) {
+	var found []object
+	q := url.Values{"term": {"tmdb:" + strconv.FormatInt(w.TMDBID, 10)}}
+	if err := r.do(ctx, http.MethodGet, "/api/v3/movie/lookup", q, nil, &found); err != nil {
+		return "", err
 	}
-	if o["tmdbId"] == nil {
+	i := slices.IndexFunc(found, func(o object) bool {
+		var id int64
+		return json.Unmarshal(o["tmdbId"], &id) == nil && id == w.TMDBID
+	})
+	if i < 0 {
 		return "", &Refused{Status: http.StatusNotFound, Message: fmt.Sprintf("Radarr found no movie with TMDB id %d", w.TMDBID)}
 	}
+	o := found[i]
 	o.set("qualityProfileId", r.c.QualityProfileID)
 	o.set("rootFolderPath", r.c.RootFolder)
 	o.set("monitored", true)

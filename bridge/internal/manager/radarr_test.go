@@ -43,7 +43,7 @@ func TestProbe(t *testing.T) {
 func TestRadarrSendAddsAnAbsentMovie(t *testing.T) {
 	f, c := newFake(t, map[string]reply{
 		"GET /api/v3/movie?tmdbId=603":             {200, `[]`},
-		"GET /api/v3/movie/lookup/tmdb?tmdbId=603": {200, `{"title":"The Matrix","tmdbId":603,"year":1999,"images":[{"coverType":"poster","remoteUrl":"http://x/p.jpg"}],"monitored":false}`},
+		"GET /api/v3/movie/lookup?term=tmdb%3A603": {200, `[{"title":"The Matrix Reloaded","tmdbId":604},{"title":"The Matrix","tmdbId":603,"year":1999,"images":[{"coverType":"poster","remoteUrl":"http://x/p.jpg"}],"monitored":false}]`},
 		"POST /api/v3/movie":                       {201, `{"id":42,"title":"The Matrix","tmdbId":603}`},
 	})
 	ref, err := manager.Radarr(c, http.DefaultClient).Send(context.Background(), manager.Want{TMDBID: 603, Title: "The Matrix"})
@@ -53,7 +53,7 @@ func TestRadarrSendAddsAnAbsentMovie(t *testing.T) {
 	if ref != "radarr:42" {
 		t.Errorf("ref = %q", ref)
 	}
-	f.wantCalls("GET /api/v3/movie?tmdbId=603", "GET /api/v3/movie/lookup/tmdb?tmdbId=603", "POST /api/v3/movie")
+	f.wantCalls("GET /api/v3/movie?tmdbId=603", "GET /api/v3/movie/lookup?term=tmdb%3A603", "POST /api/v3/movie")
 	jsonEqual(t, "POST body", f.body("POST /api/v3/movie"), `{
 		"title":"The Matrix","tmdbId":603,"year":1999,
 		"images":[{"coverType":"poster","remoteUrl":"http://x/p.jpg"}],
@@ -110,10 +110,17 @@ func TestRadarrSendSearchesAMonitoredMovieWithoutItsFile(t *testing.T) {
 func TestRadarrSendRefusesAnUnknownMovie(t *testing.T) {
 	_, c := newFake(t, map[string]reply{
 		"GET /api/v3/movie?tmdbId=1":             {200, `[]`},
-		"GET /api/v3/movie/lookup/tmdb?tmdbId=1": {404, `{"message":"Movie with TmdbId 1 not found"}`},
+		"GET /api/v3/movie/lookup?term=tmdb%3A1": {200, `[]`},
 	})
 	_, err := manager.Radarr(c, http.DefaultClient).Send(context.Background(), manager.Want{TMDBID: 1})
-	wantRefused(t, err, 404, "Movie with TmdbId 1 not found")
+	wantRefused(t, err, 404, "Radarr found no movie with TMDB id 1")
+
+	_, c = newFake(t, map[string]reply{
+		"GET /api/v3/movie?tmdbId=1":             {200, `[]`},
+		"GET /api/v3/movie/lookup?term=tmdb%3A1": {200, `[{"title":"Other","tmdbId":11}]`},
+	})
+	_, err = manager.Radarr(c, http.DefaultClient).Send(context.Background(), manager.Want{TMDBID: 1})
+	wantRefused(t, err, 404, "Radarr found no movie with TMDB id 1")
 }
 
 func TestRadarrImported(t *testing.T) {
@@ -184,7 +191,7 @@ func TestRadarrSendRetriesWhatIsNotAboutTheTitle(t *testing.T) {
 	}{
 		{"add 404", map[string]reply{
 			"GET /api/v3/movie?tmdbId=603":             {200, `[]`},
-			"GET /api/v3/movie/lookup/tmdb?tmdbId=603": {200, `{"title":"The Matrix","tmdbId":603}`},
+			"GET /api/v3/movie/lookup?term=tmdb%3A603": {200, `[{"title":"The Matrix","tmdbId":603}]`},
 			"POST /api/v3/movie":                       {404, `{"message":"QualityProfile not found"}`},
 		}},
 		{"put 409", map[string]reply{
@@ -211,7 +218,7 @@ func TestRadarrSendRetriesWhatIsNotAboutTheTitle(t *testing.T) {
 func TestRadarrSendRefusesAValidationFailure(t *testing.T) {
 	_, c := newFake(t, map[string]reply{
 		"GET /api/v3/movie?tmdbId=603":             {200, `[]`},
-		"GET /api/v3/movie/lookup/tmdb?tmdbId=603": {200, `{"title":"The Matrix","tmdbId":603}`},
+		"GET /api/v3/movie/lookup?term=tmdb%3A603": {200, `[{"title":"The Matrix","tmdbId":603}]`},
 		"POST /api/v3/movie":                       {400, `[{"propertyName":"Path","errorMessage":"Path is already configured"}]`},
 	})
 	_, err := manager.Radarr(c, http.DefaultClient).Send(context.Background(), manager.Want{TMDBID: 603})
