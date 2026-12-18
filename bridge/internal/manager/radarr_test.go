@@ -139,20 +139,25 @@ func TestImportedRejectsAForeignRef(t *testing.T) {
 	}
 }
 
+// A call's 4xx is not about the title, so it is retried; only Send's per-title answers are *Refused.
 func TestErrors(t *testing.T) {
 	cases := []struct {
-		name    string
-		rep     reply
-		refused *manager.Refused
+		name       string
+		rep        reply
+		msg        string // in the error
+		keyRefused bool
 	}{
-		{"message", reply{404, `{"message":"NotFound"}`}, &manager.Refused{Status: 404, Message: "NotFound"}},
+		{"message", reply{404, `{"message":"NotFound"}`}, "NotFound", false},
 		{"validation", reply{400, `[{"propertyName":"Path","errorMessage":"Path is already configured"},{"propertyName":"RootFolderPath","errorMessage":"Root folder does not exist"}]`},
-			&manager.Refused{Status: 400, Message: "Path is already configured; Root folder does not exist"}},
-		{"bare", reply{422, ``}, &manager.Refused{Status: 422, Message: "Unprocessable Entity"}},
+			"Path is already configured; Root folder does not exist", false},
+		{"bare", reply{422, ``}, "422", false},
+		{"timeout", reply{408, ``}, "408", false},
+		{"conflict", reply{409, `{"message":"busy"}`}, "busy", false},
+		{"rate limited", reply{429, ``}, "429", false},
 		// A refused key fails every call; retrying keeps requests approved until it is fixed.
-		{"bad key", reply{401, ``}, nil},
-		{"forbidden", reply{403, ``}, nil},
-		{"unavailable", reply{503, `{"message":"busy"}`}, nil},
+		{"bad key", reply{401, ``}, "API key", true},
+		{"forbidden", reply{403, ``}, "API key", true},
+		{"unavailable", reply{503, `{"message":"busy"}`}, "busy", false},
 	}
 	for _, kind := range []string{"radarr", "sonarr"} {
 		for _, tc := range cases {
@@ -160,17 +165,57 @@ func TestErrors(t *testing.T) {
 				_, c := newFake(t, map[string]reply{"GET /api/v3/system/status": tc.rep})
 				m, _ := manager.New(kind, c, http.DefaultClient)
 				_, err := m.Probe(context.Background())
-				if tc.refused != nil {
-					wantRefused(t, err, tc.refused.Status, tc.refused.Message)
-					return
-				}
 				var r *manager.Refused
-				if err == nil || errors.As(err, &r) || !strings.HasPrefix(err.Error(), kind+": ") {
-					t.Errorf("err = %v, want a plain %s error", err, kind)
+				if err == nil || errors.As(err, &r) || !strings.HasPrefix(err.Error(), kind+": ") || !strings.Contains(err.Error(), tc.msg) {
+					t.Errorf("err = %v, want a plain %s error with %q", err, kind, tc.msg)
+				}
+				if errors.Is(err, manager.ErrKeyRefused) != tc.keyRefused {
+					t.Errorf("err = %v, key refused %v", err, !tc.keyRefused)
 				}
 			})
 		}
 	}
+}
+
+func TestRadarrSendRetriesWhatIsNotAboutTheTitle(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		routes map[string]reply
+	}{
+		{"add 404", map[string]reply{
+			"GET /api/v3/movie?tmdbId=603":             {200, `[]`},
+			"GET /api/v3/movie/lookup/tmdb?tmdbId=603": {200, `{"title":"The Matrix","tmdbId":603}`},
+			"POST /api/v3/movie":                       {404, `{"message":"QualityProfile not found"}`},
+		}},
+		{"put 409", map[string]reply{
+			"GET /api/v3/movie?tmdbId=603": {200, `[{"id":42,"tmdbId":603,"monitored":false,"hasFile":true}]`},
+			"PUT /api/v3/movie/42":         {409, `{"message":"conflict"}`},
+		}},
+		{"command 429", map[string]reply{
+			"GET /api/v3/movie?tmdbId=603": {200, `[{"id":42,"tmdbId":603,"monitored":true,"hasFile":false}]`},
+			"POST /api/v3/command":         {429, ``},
+		}},
+		{"get 400", map[string]reply{"GET /api/v3/movie?tmdbId=603": {400, `{"message":"bad"}`}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, cfg := newFake(t, c.routes)
+			_, err := manager.Radarr(cfg, http.DefaultClient).Send(context.Background(), manager.Want{TMDBID: 603})
+			var r *manager.Refused
+			if err == nil || errors.As(err, &r) {
+				t.Errorf("err = %v, want a plain error", err)
+			}
+		})
+	}
+}
+
+func TestRadarrSendRefusesAValidationFailure(t *testing.T) {
+	_, c := newFake(t, map[string]reply{
+		"GET /api/v3/movie?tmdbId=603":             {200, `[]`},
+		"GET /api/v3/movie/lookup/tmdb?tmdbId=603": {200, `{"title":"The Matrix","tmdbId":603}`},
+		"POST /api/v3/movie":                       {400, `[{"propertyName":"Path","errorMessage":"Path is already configured"}]`},
+	})
+	_, err := manager.Radarr(c, http.DefaultClient).Send(context.Background(), manager.Want{TMDBID: 603})
+	wantRefused(t, err, 400, "Path is already configured")
 }
 
 func TestNetworkErrorNamesTheManager(t *testing.T) {

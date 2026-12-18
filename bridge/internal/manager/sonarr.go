@@ -133,7 +133,7 @@ func (s *sonarr) add(ctx context.Context, w Want) (string, error) {
 	o.set("addOptions", map[string]any{"monitor": "skip", "searchForMissingEpisodes": true, "searchForCutoffUnmetEpisodes": false})
 	var sr series
 	if err := s.do(ctx, http.MethodPost, "/api/v3/series", nil, o, &sr); err != nil {
-		return "", err
+		return "", refusedIf(err, http.StatusBadRequest)
 	}
 	return s.ref(sr.ID), nil
 }

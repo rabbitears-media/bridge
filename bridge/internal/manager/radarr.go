@@ -65,7 +65,7 @@ func (r *radarr) refresh(ctx context.Context, m movie, raw json.RawMessage) (str
 func (r *radarr) add(ctx context.Context, w Want, q url.Values) (string, error) {
 	var o object
 	if err := r.do(ctx, http.MethodGet, "/api/v3/movie/lookup/tmdb", q, nil, &o); err != nil {
-		return "", err
+		return "", refusedIf(err, http.StatusNotFound)
 	}
 	if o["tmdbId"] == nil {
 		return "", &Refused{Status: http.StatusNotFound, Message: fmt.Sprintf("Radarr found no movie with TMDB id %d", w.TMDBID)}
@@ -77,7 +77,7 @@ func (r *radarr) add(ctx context.Context, w Want, q url.Values) (string, error) 
 	o.set("addOptions", map[string]any{"monitor": "movieOnly", "searchForMovie": true})
 	var m movie
 	if err := r.do(ctx, http.MethodPost, "/api/v3/movie", nil, o, &m); err != nil {
-		return "", err
+		return "", refusedIf(err, http.StatusBadRequest)
 	}
 	return r.ref(m.ID), nil
 }

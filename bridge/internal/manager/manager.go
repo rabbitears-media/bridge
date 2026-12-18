@@ -3,6 +3,7 @@ package manager
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 )
@@ -33,7 +34,10 @@ type Want struct {
 	Seasons        []int
 }
 
-// Refused is a 4xx answer: permanent, its Message becomes the request's reason.
+// ErrKeyRefused is wrapped by the error of a call the manager answered 401 or 403.
+var ErrKeyRefused = errors.New("the API key was refused")
+
+// Refused is a manager's permanent answer about one title: its Message becomes the request's reason.
 type Refused struct {
 	Status  int
 	Message string

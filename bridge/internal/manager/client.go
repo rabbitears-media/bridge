@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,9 +21,9 @@ type client struct {
 }
 
 // do sends in as JSON when it is not nil and decodes a 2xx answer into out when it is not nil.
-// A 4xx answer is a *Refused, except 401 and 403: a refused API key fails every call, so it
-// stays a plain error, retried until the key is fixed. Anything else that fails is a plain
-// error naming the manager.
+// Every failure is a plain error naming the manager, retried on the next pass: a 401 or 403
+// wraps ErrKeyRefused, and any other non-2xx answer is a *statusError the caller may turn
+// into a *Refused when it is about the title.
 func (c *client) do(ctx context.Context, method, path string, q url.Values, in, out any) error {
 	u := strings.TrimRight(c.c.URL, "/") + path
 	if len(q) > 0 {
@@ -56,11 +57,9 @@ func (c *client) do(ctx context.Context, method, path string, q url.Values, in, 
 	}
 	switch {
 	case res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden:
-		return fmt.Errorf("%s: the API key was refused (%s)", c.name, res.Status)
-	case res.StatusCode >= 400 && res.StatusCode < 500:
-		return &Refused{Status: res.StatusCode, Message: refusal(res.StatusCode, b)}
+		return fmt.Errorf("%s: %w (%s)", c.name, ErrKeyRefused, res.Status)
 	case res.StatusCode < 200 || res.StatusCode > 299:
-		return fmt.Errorf("%s: %s %s: %s", c.name, method, path, res.Status)
+		return &statusError{name: c.name, method: method, path: path, status: res.StatusCode, text: res.Status, message: message(b)}
 	case out == nil:
 		return nil
 	}
@@ -70,8 +69,43 @@ func (c *client) do(ctx context.Context, method, path string, q url.Values, in, 
 	return nil
 }
 
-// refusal is a 4xx body's message: {"message"}, or a validation array's joined errorMessages.
-func refusal(status int, b []byte) string {
+// statusError is a non-2xx answer other than a refused key.
+type statusError struct {
+	name, method, path string
+	status             int
+	text               string // "404 Not Found"
+	message            string // from the body; may be empty
+}
+
+func (e *statusError) Error() string {
+	s := fmt.Sprintf("%s: %s %s: %s", e.name, e.method, e.path, e.text)
+	if e.message != "" {
+		s += ": " + e.message
+	}
+	return s
+}
+
+// answered returns err's answer when it is a non-2xx with status.
+func answered(err error, status int) (*statusError, bool) {
+	var e *statusError
+	return e, errors.As(err, &e) && e.status == status
+}
+
+// refusedIf turns err into a *Refused when it is an answer with status; other errors pass through.
+func refusedIf(err error, status int) error {
+	e, ok := answered(err, status)
+	if !ok {
+		return err
+	}
+	msg := e.message
+	if msg == "" {
+		msg = http.StatusText(status)
+	}
+	return &Refused{Status: status, Message: msg}
+}
+
+// message is an error body's {"message"}, or a validation array's joined errorMessages, or "".
+func message(b []byte) string {
 	var m struct {
 		Message string `json:"message"`
 	}
@@ -88,11 +122,9 @@ func refusal(status int, b []byte) string {
 				msgs = append(msgs, e.ErrorMessage)
 			}
 		}
-		if len(msgs) > 0 {
-			return strings.Join(msgs, "; ")
-		}
+		return strings.Join(msgs, "; ")
 	}
-	return http.StatusText(status)
+	return ""
 }
 
 func (c *client) probe(ctx context.Context) (*Probe, error) {

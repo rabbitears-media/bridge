@@ -2,6 +2,7 @@ package manager_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -98,6 +99,37 @@ func TestSonarrSendRefusesAValidationFailure(t *testing.T) {
 	})
 	_, err := manager.Sonarr(c, http.DefaultClient).Send(context.Background(), manager.Want{TVDBID: 5, Seasons: []int{1}})
 	wantRefused(t, err, 400, "Folder is not writable; Path is already configured")
+}
+
+func TestSonarrSendRetriesWhatIsNotAboutTheTitle(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		routes map[string]reply
+	}{
+		{"add 404", map[string]reply{
+			"GET /api/v3/series?tvdbId=5":             {200, `[]`},
+			"GET /api/v3/series/lookup?term=tvdb%3A5": {200, `[{"title":"Five","tvdbId":5,"seasons":[{"seasonNumber":1}]}]`},
+			"POST /api/v3/series":                     {404, `{"message":"QualityProfile not found"}`},
+		}},
+		{"put 409", map[string]reply{
+			"GET /api/v3/series?tvdbId=5": {200, `[{"id":12,"tvdbId":5,"seasons":[{"seasonNumber":1}]}]`},
+			"PUT /api/v3/series/12":       {409, ``},
+		}},
+		{"command 429", map[string]reply{
+			"GET /api/v3/series?tvdbId=5": {200, `[{"id":12,"tvdbId":5,"seasons":[{"seasonNumber":1}]}]`},
+			"PUT /api/v3/series/12":       {202, `{}`},
+			"POST /api/v3/command":        {429, ``},
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, cfg := newFake(t, c.routes)
+			_, err := manager.Sonarr(cfg, http.DefaultClient).Send(context.Background(), manager.Want{TVDBID: 5, Seasons: []int{1}})
+			var r *manager.Refused
+			if err == nil || errors.As(err, &r) {
+				t.Errorf("err = %v, want a plain error", err)
+			}
+		})
+	}
 }
 
 func TestSonarrImported(t *testing.T) {
