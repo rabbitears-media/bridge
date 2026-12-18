@@ -305,3 +305,27 @@ test("a failed managers load stays visible past a good status and is retried eve
   await act(async () => vi.advanceTimersByTimeAsync(30_000));
   expect(sent(fake, "GET", "/managers")).toHaveLength(3);
 });
+
+test("a manager reload that answers after a newer one is ignored", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let loads = 0;
+  const fake = bridge([radarr], {
+    "GET /managers": () => ({ body: loads === 2 ? [] : [radarr] }),
+  });
+  const fetch = fake.host.fetch;
+  fake.host.fetch = async (path, init) => {
+    if (path !== "/managers" || init?.method) return fetch(path, init);
+    const n = loads++;
+    const res = await fetch(path, init);
+    if (n === 1) await gate;
+    return res;
+  };
+  const { radarr: card } = await show(fake);
+  const user = userEvent.setup();
+  await user.click(card.getByRole("button", { name: "Save" }));
+  await user.click(card.getByRole("button", { name: "Save" }));
+  expect(loads).toBe(3);
+  await act(async () => release());
+  expect(card.getByText("Set up")).toBeTruthy();
+});

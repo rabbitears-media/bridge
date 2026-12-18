@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { call, messageOf } from "./api.ts";
 import type { Host } from "./host.ts";
 import type { components } from "./schema.gen.ts";
@@ -24,11 +24,16 @@ export function Page({ host }: { host: Host }) {
       (s) => (setStatus(s), setStatusError(undefined)),
       (x) => setStatusError(messageOf(x)),
     );
-  const loadManagers = () =>
-    call<Manager[]>(host, "/managers").then(
-      (m) => (setManagers(m), setManagersError(undefined)),
-      (x) => setManagersError(messageOf(x)),
+  // Counts manager loads started, so an answer that a newer load overtook is dropped.
+  const loads = useRef(0);
+  const loadManagers = () => {
+    const mine = ++loads.current;
+    const latest = () => mine === loads.current;
+    return call<Manager[]>(host, "/managers").then(
+      (m) => latest() && (setManagers(m), setManagersError(undefined)),
+      (x) => latest() && setManagersError(messageOf(x)),
     );
+  };
   const changed = () => void Promise.all([loadManagers(), loadStatus()]);
   const poll = useEffectEvent(() => {
     void loadStatus();
