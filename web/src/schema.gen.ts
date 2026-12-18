@@ -51,8 +51,10 @@ export interface paths {
         get: operations["getManager"];
         /**
          * Set up a media manager, or replace its settings
-         * @description `apiKey` is required when no key is stored for the kind. `url` must be
-         *     http or https. The bridge syncs again after a save.
+         * @description `apiKey` is required when no key is stored for the kind, or when `url`
+         *     is not the stored address (a trailing slash aside): the stored key only
+         *     ever goes to the address it was saved for. `url` must be http or https.
+         *     The bridge syncs again after a save.
          */
         put: operations["putManager"];
         post?: never;
@@ -76,10 +78,11 @@ export interface paths {
         put?: never;
         /**
          * Ask a media manager for its version, quality profiles and root folders
-         * @description `apiKey` omitted probes with the stored key; with none stored the
-         *     answer is 400. A manager that cannot be reached, or that answers 5xx,
-         *     is 502 `manager_unreachable`; one that answers 4xx is 502
-         *     `manager_refused` with its message.
+         * @description `apiKey` omitted probes with the stored key, but only when `url` is the
+         *     stored address (a trailing slash aside); with none stored, or another
+         *     address, the answer is 400. A manager that refuses the API key (401 or 403) is 502
+         *     `manager_refused`; any other failure is 502 `manager_unreachable` with
+         *     what went wrong.
          */
         post: operations["probeManager"];
         delete?: never;
@@ -130,14 +133,14 @@ export interface components {
         };
         ManagerInput: {
             url: string;
-            /** @description Required when none is stored; omitted keeps the stored key. */
+            /** @description Required when none is stored or the address changes; omitted keeps the stored key. */
             apiKey?: string;
             qualityProfileId: number;
             rootFolder: string;
         };
         ProbeInput: {
             url: string;
-            /** @description Omitted probes with the stored key. */
+            /** @description Omitted probes the stored address with the stored key. */
             apiKey?: string;
         };
         Probe: {
