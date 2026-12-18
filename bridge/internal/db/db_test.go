@@ -1,7 +1,10 @@
 package db_test
 
 import (
+	"database/sql"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -73,4 +76,51 @@ func TestInstantIsUTCMilliseconds(t *testing.T) {
 	if want := time.Date(2026, 12, 17, 14, 8, 7, 123000000, time.UTC); !got.Equal(want) || got.Location() != time.UTC {
 		t.Fatalf("got %v, want %v", got, want)
 	}
+}
+
+func TestRestrictMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bridge.db")
+	open := func() *sql.DB {
+		d, err := db.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Migrate(d); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	wantPrivate := func(when string) {
+		t.Helper()
+		for _, p := range []string{path, path + "-wal", path + "-shm"} {
+			if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
+				t.Errorf("%s %s: %v, %v", when, filepath.Base(p), fi.Mode().Perm(), err)
+			}
+		}
+	}
+	d := open()
+	if err := db.RestrictMode(path); err != nil {
+		t.Fatal(err)
+	}
+	wantPrivate("restricted")
+	_ = d.Close() // the last close checkpoints and removes -wal and -shm
+	if _, err := os.Stat(path + "-wal"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("-wal after close: %v", err)
+	}
+
+	// A missing sibling is not an error; a missing database is.
+	if err := db.RestrictMode(path); err != nil {
+		t.Errorf("without -wal and -shm: %v", err)
+	}
+	if err := db.RestrictMode(path + ".none"); err == nil {
+		t.Error("a missing database was not an error")
+	}
+
+	// SQLite creates new -wal and -shm files with the database's mode.
+	d = open()
+	t.Cleanup(func() { _ = d.Close() })
+	if _, err := d.Exec(`DELETE FROM registration`); err != nil {
+		t.Fatal(err)
+	}
+	wantPrivate("recreated")
 }

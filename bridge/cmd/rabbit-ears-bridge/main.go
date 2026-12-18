@@ -52,6 +52,9 @@ func run(log *slog.Logger) error {
 	if err := db.Migrate(d); err != nil {
 		return err
 	}
+	if err := db.RestrictMode(path); err != nil {
+		return err
+	}
 	st := store.New(d)
 
 	pairing := httpapi.NewPairing(log)

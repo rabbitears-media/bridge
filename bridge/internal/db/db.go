@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"time"
 
 	"modernc.org/sqlite"
@@ -44,6 +46,21 @@ func Open(path string) (*sql.DB, error) {
 	d.SetMaxOpenConns(conns)
 	d.SetMaxIdleConns(conns)
 	return d, nil
+}
+
+// RestrictMode makes the database at path, and its -wal and -shm files when
+// present, readable by the owner only: they hold API keys and secrets. SQLite
+// gives the -wal and -shm files it creates later the database's mode.
+func RestrictMode(path string) error {
+	if err := os.Chmod(path, 0o600); err != nil {
+		return err
+	}
+	for _, p := range []string{path + "-wal", path + "-shm"} {
+		if err := os.Chmod(p, 0o600); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 // Wrap maps SQLite constraint failures and missing rows onto the package
