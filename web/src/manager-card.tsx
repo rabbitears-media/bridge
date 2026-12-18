@@ -131,7 +131,7 @@ export function ManagerCard({
             type="text"
             placeholder={stored ? undefined : example}
             value={url}
-            onChange={(e) => setUrl(e.currentTarget.value)}
+            onChange={(e) => (setUrl(e.currentTarget.value), setProbe(undefined))}
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? errId : undefined}
           />
@@ -143,7 +143,7 @@ export function ManagerCard({
             autoComplete="off"
             placeholder={stored ? "Saved; enter a new key to replace it" : "API key"}
             value={apiKey}
-            onChange={(e) => setApiKey(e.currentTarget.value)}
+            onChange={(e) => (setApiKey(e.currentTarget.value), setProbe(undefined))}
           />
         </Field>
         <Field

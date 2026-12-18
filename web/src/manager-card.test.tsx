@@ -135,6 +135,7 @@ test("Save sends the key that was typed, then forgets it", async () => {
   const { radarr: card } = await show(fake);
   const user = userEvent.setup();
   await user.type(card.getByLabelText("API key"), "new-key");
+  await user.click(card.getByRole("button", { name: "Test" }));
   await user.click(card.getByRole("button", { name: "Save" }));
   const [put] = sent(fake, "PUT", "/managers/radarr");
   expect(put.body).toStrictEqual({
@@ -144,6 +145,24 @@ test("Save sends the key that was typed, then forgets it", async () => {
     rootFolder: "/media/b",
   });
   expect(card.getByLabelText("API key")).toHaveProperty("value", "");
+});
+
+test.each([
+  ["URL", "/x"],
+  ["API key", "x"],
+])("editing the %s after a Test requires a new Test", async (label, typed) => {
+  const fake = bridge([radarr]);
+  const { radarr: card } = await show(fake);
+  expect(card.getByText("Radarr 5.14.0 answered")).toBeTruthy();
+  const user = userEvent.setup();
+  await user.type(card.getByLabelText(label), typed);
+  expect(card.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
+  expect(card.getByLabelText("Quality profile")).toHaveProperty("disabled", true);
+  expect(card.getByLabelText("Root folder")).toHaveProperty("disabled", true);
+  expect(card.getAllByText("Test the connection to load these")).toHaveLength(2);
+  expect(card.queryByText(/answered/)).toBeNull();
+  await user.click(card.getByRole("button", { name: "Test" }));
+  expect(card.getByRole("button", { name: "Save" })).toHaveProperty("disabled", false);
 });
 
 test("saving a new manager sets it up", async () => {
