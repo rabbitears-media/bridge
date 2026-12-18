@@ -165,6 +165,31 @@ test.each([
   expect(card.getByRole("button", { name: "Save" })).toHaveProperty("disabled", false);
 });
 
+test.each([
+  ["succeeds", undefined],
+  ["fails", { status: 502, body: { code: "manager_unreachable", message: "refused" } }],
+])("a Test that %s after the URL changed is ignored", async (_, reply) => {
+  const fake = bridge([radarr], reply ? { "POST /managers/sonarr/probe": reply } : {});
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const fetch = fake.host.fetch;
+  fake.host.fetch = async (path, init) => {
+    if (init?.method === "POST" && path === "/managers/sonarr/probe") await gate;
+    return fetch(path, init);
+  };
+  const { sonarr: card } = await show(fake);
+  const user = userEvent.setup();
+  await user.type(card.getByLabelText("URL"), "http://sonarr:8989");
+  await user.type(card.getByLabelText("API key"), "k3y");
+  await user.click(card.getByRole("button", { name: "Test" }));
+  await user.type(card.getByLabelText("URL"), "/other");
+  await act(async () => release());
+  expect(card.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
+  expect(card.getByLabelText("Quality profile")).toHaveProperty("disabled", true);
+  expect(card.queryByText(/answered/)).toBeNull();
+  expect(card.queryByText("refused")).toBeNull();
+});
+
 test("saving a new manager sets it up", async () => {
   const fake = bridge([radarr]);
   const { sonarr: card } = await show(fake);

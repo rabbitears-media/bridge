@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useEffectEvent, useId, useState } from "react";
+import { type FormEvent, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { call, messageOf } from "./api.ts";
 import type { Host } from "./host.ts";
 import type { components } from "./schema.gen.ts";
@@ -44,6 +44,8 @@ export function ManagerCard({
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
+  // Counts probes started and edits made, so an answer for an old address is dropped.
+  const generation = useRef(0);
 
   async function run(work: () => Promise<void>) {
     setBusy(true);
@@ -57,9 +59,20 @@ export function ManagerCard({
     }
   }
 
-  const fetchProbe = () => {
+  /** The probe's answer, or undefined when an edit or a newer probe overtook it. */
+  const fetchProbe = async () => {
+    const mine = ++generation.current;
     const body = { url: url.trim(), ...(apiKey.trim() && { apiKey: apiKey.trim() }) };
-    return call<Probe>(host, `/managers/${kind}/probe`, { method: "POST", body });
+    try {
+      const found = await call<Probe>(host, `/managers/${kind}/probe`, { method: "POST", body });
+      return mine === generation.current ? found : undefined;
+    } catch (x) {
+      if (mine === generation.current) throw x;
+    }
+  };
+  const edited = () => {
+    generation.current++;
+    setProbe(undefined);
   };
   const accept = (found: Probe) => {
     setProfile((p) =>
@@ -79,10 +92,14 @@ export function ManagerCard({
   const test = () =>
     run(async () => {
       setProbe(undefined);
-      accept(await fetchProbe());
+      const found = await fetchProbe();
+      if (found) accept(found);
     });
   const probeStored = useEffectEvent(() =>
-    fetchProbe().then(accept, (x) => setError(messageOf(x))),
+    fetchProbe().then(
+      (found) => found && accept(found),
+      (x) => setError(messageOf(x)),
+    ),
   );
   useEffect(() => {
     if (stored) void probeStored();
@@ -131,7 +148,7 @@ export function ManagerCard({
             type="text"
             placeholder={stored ? undefined : example}
             value={url}
-            onChange={(e) => (setUrl(e.currentTarget.value), setProbe(undefined))}
+            onChange={(e) => (setUrl(e.currentTarget.value), edited())}
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? errId : undefined}
           />
@@ -143,7 +160,7 @@ export function ManagerCard({
             autoComplete="off"
             placeholder={stored ? "Saved; enter a new key to replace it" : "API key"}
             value={apiKey}
-            onChange={(e) => (setApiKey(e.currentTarget.value), setProbe(undefined))}
+            onChange={(e) => (setApiKey(e.currentTarget.value), edited())}
           />
         </Field>
         <Field
