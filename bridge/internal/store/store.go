@@ -90,19 +90,38 @@ func (s *Store) Manager(kind string) (*Manager, error) {
 	return scanManager(s.d.QueryRow(`SELECT `+managerCols+` FROM manager WHERE kind = ?`, kind))
 }
 
+var (
+	// ErrNoKey is PutManager's answer to a blank key when no key is stored.
+	ErrNoKey = errors.New("no key is stored")
+	// ErrNewAddress is PutManager's answer to a blank key for another address.
+	ErrNewAddress = errors.New("the key is stored for another address")
+)
+
 // PutManager inserts m or replaces the manager of its kind, keeping the
-// replaced row's id and created_* columns; by is the server account id.
+// replaced row's id and created_* columns; by is the server account id. A blank
+// APIKey keeps the stored key, read in the same transaction, when m.URL is its
+// address (see KeyFor).
 func (s *Store) PutManager(m *Manager, by string) (created bool, err error) {
 	err = db.InTx(s.d, func(d db.DBTX) error {
 		now := db.Now()
 		old, err := New(d).Manager(m.Kind)
 		switch {
 		case errors.Is(err, db.ErrNotFound):
+			if m.APIKey == "" {
+				return ErrNoKey
+			}
 			created = true
 			m.ID, m.CreatedAt, m.CreatedBy = uid.New(), now, by
 		case err != nil:
 			return err
 		default:
+			if m.APIKey == "" {
+				key, ok := old.KeyFor(m.URL)
+				if !ok {
+					return ErrNewAddress
+				}
+				m.APIKey = key
+			}
 			m.ID, m.CreatedAt, m.CreatedBy = old.ID, old.CreatedAt, old.CreatedBy
 		}
 		m.ModifiedAt, m.ModifiedBy = now, by

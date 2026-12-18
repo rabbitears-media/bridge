@@ -445,6 +445,21 @@ func TestManagersRoundTrip(t *testing.T) {
 	}
 }
 
+func TestPutWithoutKeyAfterRemove(t *testing.T) {
+	f := newFixture(t)
+	f.register()
+	wantStatus(t, f.api("PUT", "/api/managers/radarr", `{"url":"http://r","apiKey":"K","qualityProfileId":1,"rootFolder":"/m"}`), 201)
+	wantStatus(t, f.api("DELETE", "/api/managers/radarr", ""), 204)
+	w := f.api("PUT", "/api/managers/radarr", `{"url":"http://r","qualityProfileId":2,"rootFolder":"/m"}`)
+	wantError(t, w, 400, "bad_request")
+	if !strings.Contains(w.Body.String(), "none is stored") {
+		t.Errorf("body %s", w.Body.String())
+	}
+	if _, err := f.st.Manager("radarr"); !errors.Is(err, db.ErrNotFound) {
+		t.Errorf("the removed key came back: %v", err)
+	}
+}
+
 func TestEmptyManagerListIsAnArray(t *testing.T) {
 	f := newFixture(t)
 	f.register()

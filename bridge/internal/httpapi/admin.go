@@ -132,19 +132,18 @@ func (a admin) PutManager(ctx context.Context, req api.PutManagerRequestObject) 
 	case in.QualityProfileId <= 0 || in.RootFolder == "":
 		return api.PutManager400JSONResponse{BadRequestJSONResponse: badRequest("qualityProfileId and rootFolder are required")}, nil
 	}
-	key, err := a.apiKey(string(req.Kind), in.ApiKey, in.Url)
+	m := &store.Manager{
+		Kind: string(req.Kind), URL: in.Url,
+		QualityProfileID: in.QualityProfileId, RootFolder: in.RootFolder,
+	}
+	if in.ApiKey != nil {
+		m.APIKey = *in.ApiKey
+	}
+	created, err := a.s.Store.PutManager(m, accountID(ctx))
 	switch {
 	case keyMessage(err) != "":
 		return api.PutManager400JSONResponse{BadRequestJSONResponse: badRequest(keyMessage(err))}, nil
 	case err != nil:
-		return api.PutManager500JSONResponse{InternalJSONResponse: a.internal(err)}, nil
-	}
-	m := &store.Manager{
-		Kind: string(req.Kind), URL: in.Url, APIKey: key,
-		QualityProfileID: in.QualityProfileId, RootFolder: in.RootFolder,
-	}
-	created, err := a.s.Store.PutManager(m, accountID(ctx))
-	if err != nil {
 		return api.PutManager500JSONResponse{InternalJSONResponse: a.internal(err)}, nil
 	}
 	a.s.poke()
@@ -212,17 +211,12 @@ func (a admin) ProbeManager(ctx context.Context, req api.ProbeManagerRequestObje
 
 var managerNames = map[api.ManagerKind]string{api.Radarr: "Radarr", api.Sonarr: "Sonarr"}
 
-var (
-	errNoKey      = errors.New("no key is stored")
-	errNewAddress = errors.New("the key is stored for another address")
-)
-
 // keyMessage is the 400 message for a missing key, or "" for any other error.
 func keyMessage(err error) string {
 	switch {
-	case errors.Is(err, errNoKey):
+	case errors.Is(err, store.ErrNoKey):
 		return "apiKey is required: none is stored"
-	case errors.Is(err, errNewAddress):
+	case errors.Is(err, store.ErrNewAddress):
 		return "Enter the API key for a new address"
 	}
 	return ""
@@ -237,13 +231,13 @@ func (a admin) apiKey(kind string, given *string, url string) (string, error) {
 	m, err := a.s.Store.Manager(kind)
 	switch {
 	case errors.Is(err, db.ErrNotFound):
-		return "", errNoKey
+		return "", store.ErrNoKey
 	case err != nil:
 		return "", err
 	}
 	key, ok := m.KeyFor(url)
 	if !ok {
-		return "", errNewAddress
+		return "", store.ErrNewAddress
 	}
 	return key, nil
 }

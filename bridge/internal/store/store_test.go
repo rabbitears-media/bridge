@@ -112,3 +112,40 @@ func TestManagerKindCheck(t *testing.T) {
 		t.Fatal("kind lidarr stored")
 	}
 }
+
+// A blank key keeps the stored one inside the transaction, so a save racing a
+// remove cannot bring the removed key back.
+func TestPutManagerBlankKeyKeepsTheStoredOne(t *testing.T) {
+	s := store.New(dbtest.Open(t))
+	blank := func(url string) error {
+		_, err := s.PutManager(&store.Manager{Kind: "radarr", URL: url, QualityProfileID: 2, RootFolder: "/films"}, "b")
+		return err
+	}
+	if err := blank("http://r"); !errors.Is(err, store.ErrNoKey) {
+		t.Fatalf("none stored: %v", err)
+	}
+	if ms, _ := s.Managers(); len(ms) != 0 {
+		t.Fatalf("stored %+v", ms[0])
+	}
+	if _, err := s.PutManager(&store.Manager{Kind: "radarr", URL: "http://r", APIKey: "K", QualityProfileID: 1, RootFolder: "/m"}, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := blank("http://r/"); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := s.Manager("radarr"); m.APIKey != "K" || m.QualityProfileID != 2 {
+		t.Fatalf("kept %+v", m)
+	}
+	if err := blank("http://elsewhere"); !errors.Is(err, store.ErrNewAddress) {
+		t.Fatalf("new address: %v", err)
+	}
+	if m, _ := s.Manager("radarr"); m.URL != "http://r/" {
+		t.Fatalf("changed %+v", m)
+	}
+	if err := s.DeleteManager("radarr"); err != nil {
+		t.Fatal(err)
+	}
+	if err := blank("http://r/"); !errors.Is(err, store.ErrNoKey) {
+		t.Fatalf("after remove: %v", err)
+	}
+}
