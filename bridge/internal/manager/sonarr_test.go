@@ -3,6 +3,7 @@ package manager_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -128,6 +129,35 @@ func TestSonarrSendRetriesWhatIsNotAboutTheTitle(t *testing.T) {
 			if err == nil || errors.As(err, &r) {
 				t.Errorf("err = %v, want a plain error", err)
 			}
+		})
+	}
+}
+
+// TMDB and TVDB can number seasons differently; a season Sonarr lacks would never be imported.
+func TestSonarrSendRefusesASeasonTheShowLacks(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		routes map[string]reply
+		calls  []string
+		season int
+	}{
+		{"present", map[string]reply{
+			"GET /api/v3/series?tvdbId=5": {200, `[{"id":12,"tvdbId":5,"seasons":[{"seasonNumber":1},{"seasonNumber":2}]}]`},
+		}, []string{"GET /api/v3/series?tvdbId=5"}, 3},
+		{"absent", map[string]reply{
+			"GET /api/v3/series?tvdbId=5":             {200, `[]`},
+			"GET /api/v3/series/lookup?term=tvdb%3A5": {200, `[{"title":"Five","tvdbId":5,"seasons":[{"seasonNumber":1}]}]`},
+		}, []string{"GET /api/v3/series?tvdbId=5", "GET /api/v3/series/lookup?term=tvdb%3A5"}, 3},
+		{"no seasons listed", map[string]reply{
+			"GET /api/v3/series?tvdbId=5":             {200, `[]`},
+			"GET /api/v3/series/lookup?term=tvdb%3A5": {200, `[{"title":"Five","tvdbId":5}]`},
+		}, []string{"GET /api/v3/series?tvdbId=5", "GET /api/v3/series/lookup?term=tvdb%3A5"}, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, cfg := newFake(t, c.routes)
+			_, err := manager.Sonarr(cfg, http.DefaultClient).Send(context.Background(), manager.Want{TVDBID: 5, Seasons: []int{1, 3}})
+			wantRefused(t, err, 400, fmt.Sprintf("Sonarr has no season %d of this show", c.season))
+			f.wantCalls(c.calls...)
 		})
 	}
 }

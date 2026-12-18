@@ -69,21 +69,28 @@ func (s *sonarr) match(list []json.RawMessage, tvdbID int64) (object, *series, e
 }
 
 // monitorSeasons monitors the wanted seasons of o and, unless keepOthers, unmonitors the rest.
+// A wanted season o does not list is a *Refused: TMDB and TVDB can number seasons differently.
 func monitorSeasons(o object, wanted []int, keepOthers bool) error {
-	if o["seasons"] == nil {
-		return nil
-	}
 	var seasons []object
-	if err := json.Unmarshal(o["seasons"], &seasons); err != nil {
-		return fmt.Errorf("sonarr: seasons: %w", err)
+	if o["seasons"] != nil {
+		if err := json.Unmarshal(o["seasons"], &seasons); err != nil {
+			return fmt.Errorf("sonarr: seasons: %w", err)
+		}
 	}
+	listed := map[int]bool{}
 	for _, x := range seasons {
 		var n int
 		if err := json.Unmarshal(x["seasonNumber"], &n); err != nil {
 			return fmt.Errorf("sonarr: season number: %w", err)
 		}
+		listed[n] = true
 		if want := slices.Contains(wanted, n); want || !keepOthers {
 			x.set("monitored", want)
+		}
+	}
+	for _, n := range wanted {
+		if !listed[n] {
+			return &Refused{Status: http.StatusBadRequest, Message: fmt.Sprintf("Sonarr has no season %d of this show", n)}
 		}
 	}
 	o.set("seasons", seasons)
