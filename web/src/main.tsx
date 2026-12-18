@@ -1,18 +1,8 @@
 import { createRoot, type Root } from "react-dom/client";
+import type { Host } from "./host.ts";
+import { Page } from "./page.tsx";
 
-/** What the Rabbit Ears admin hands the element. */
-export interface Host {
-  version: 1;
-  /** Calls the bridge's /api; path is relative to it. */
-  fetch(path: string, init?: RequestInit): Promise<Response>;
-  /** The sub-path after /admin/x/bridge/. */
-  path: string;
-  navigate(path: string): void;
-}
-
-function Page({ host }: { host: Host | null }) {
-  return <p>Media managers{host ? "" : " (waiting for the admin)"}</p>;
-}
+export type { Host };
 
 /** The bridge's admin page, rendered into its own light DOM. */
 export class BridgeElement extends HTMLElement {
@@ -39,7 +29,7 @@ export class BridgeElement extends HTMLElement {
   }
 
   #render() {
-    this.#root?.render(<Page host={this.#host} />);
+    this.#root?.render(this.#host ? <Page host={this.#host} /> : null);
   }
 }
 
