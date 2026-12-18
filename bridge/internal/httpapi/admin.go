@@ -191,9 +191,8 @@ func (a admin) ProbeManager(ctx context.Context, req api.ProbeManagerRequestObje
 	}
 	p, err := mgr.Probe(ctx)
 	if err != nil {
-		var refused *manager.Refused
-		if errors.As(err, &refused) {
-			return api.ProbeManager502JSONResponse{Code: api.ErrorCodeManagerRefused, Message: refused.Message}, nil
+		if errors.Is(err, manager.ErrKeyRefused) {
+			return api.ProbeManager502JSONResponse{Code: api.ErrorCodeManagerRefused, Message: managerNames[req.Kind] + " refused the API key"}, nil
 		}
 		return api.ProbeManager502JSONResponse{Code: api.ErrorCodeManagerUnreachable, Message: err.Error()}, nil
 	}
@@ -210,6 +209,8 @@ func (a admin) ProbeManager(ctx context.Context, req api.ProbeManagerRequestObje
 	}
 	return out, nil
 }
+
+var managerNames = map[api.ManagerKind]string{api.Radarr: "Radarr", api.Sonarr: "Sonarr"}
 
 var errNoKey = errors.New("apiKey is required: none is stored")
 

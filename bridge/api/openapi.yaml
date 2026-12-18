@@ -112,9 +112,9 @@ paths:
       summary: Ask a media manager for its version, quality profiles and root folders
       description: |
         `apiKey` omitted probes with the stored key; with none stored the
-        answer is 400. A manager that cannot be reached, or that answers 5xx,
-        is 502 `manager_unreachable`; one that answers 4xx is 502
-        `manager_refused` with its message.
+        answer is 400. A manager that refuses the API key (401 or 403) is 502
+        `manager_refused`; any other failure is 502 `manager_unreachable` with
+        what went wrong.
       requestBody:
         required: true
         content:

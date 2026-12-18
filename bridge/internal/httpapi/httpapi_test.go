@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -531,15 +532,19 @@ func TestProbeManagerFailures(t *testing.T) {
 	f.register()
 	body := `{"url":"http://radarr:7878","apiKey":"k"}`
 
-	f.mgr.err = &manager.Refused{Status: 401, Message: "Unauthorized"}
-	w := f.api("POST", "/api/managers/radarr/probe", body)
-	wantError(t, w, 502, "manager_refused")
-	if !strings.Contains(w.Body.String(), `"Unauthorized"`) || strings.Contains(w.Body.String(), "refused (") {
-		t.Errorf("refused body %s", w.Body.String())
+	for kind, name := range map[string]string{"radarr": "Radarr", "sonarr": "Sonarr"} {
+		f.mgr.err = fmt.Errorf("%s: %w (401 Unauthorized)", kind, manager.ErrKeyRefused)
+		w := f.api("POST", "/api/managers/"+kind+"/probe", body)
+		wantError(t, w, 502, "manager_refused")
+		var e struct{ Message string }
+		decode(t, w, &e)
+		if e.Message != name+" refused the API key" {
+			t.Errorf("refused message %q", e.Message)
+		}
 	}
 
 	f.mgr.err = errors.New("dial tcp: connection refused")
-	w = f.api("POST", "/api/managers/radarr/probe", body)
+	w := f.api("POST", "/api/managers/radarr/probe", body)
 	wantError(t, w, 502, "manager_unreachable")
 	if !strings.Contains(w.Body.String(), "connection refused") {
 		t.Errorf("unreachable body %s", w.Body.String())
