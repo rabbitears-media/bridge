@@ -93,6 +93,9 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 	if err != nil {
 		return err
 	}
+	if resp.StatusCode/100 == 3 {
+		return fmt.Errorf("rabbitears: answered %s redirect to %s; use the final address", resp.Status, resp.Header.Get("Location"))
+	}
 	if resp.StatusCode/100 != 2 {
 		return apiError(resp.StatusCode, raw)
 	}

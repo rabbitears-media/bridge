@@ -72,6 +72,13 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
+// realManagers makes f reach managers through manager.New and the default HTTP client.
+func (f *fixture) realManagers() {
+	f.srv = newServer(Deps{Store: f.st, Pairing: f.pair, Log: slog.New(slog.DiscardHandler)})
+	f.srv.poke = func() { f.pokes.Add(1) }
+	f.h = f.srv.handler()
+}
+
 func (f *fixture) register() {
 	f.t.Helper()
 	err := f.st.SaveRegistration(&store.Registration{
@@ -548,6 +555,25 @@ func TestProbeManagerFailures(t *testing.T) {
 	wantError(t, w, 502, "manager_unreachable")
 	if !strings.Contains(w.Body.String(), "connection refused") {
 		t.Errorf("unreachable body %s", w.Body.String())
+	}
+}
+
+// A followed redirect would carry the API key to another host.
+func TestProbeDoesNotFollowRedirects(t *testing.T) {
+	f := newFixture(t)
+	f.register()
+	f.realManagers()
+	var followed atomic.Bool
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { followed.Store(true) }))
+	t.Cleanup(target.Close)
+	radarr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/api/v3/system/status", http.StatusFound)
+	}))
+	t.Cleanup(radarr.Close)
+	w := f.api("POST", "/api/managers/radarr/probe", `{"url":"`+radarr.URL+`","apiKey":"k"}`)
+	wantError(t, w, 502, "manager_unreachable")
+	if followed.Load() || !strings.Contains(w.Body.String(), "use the final address") {
+		t.Errorf("followed %v; body %s", followed.Load(), w.Body.String())
 	}
 }
 

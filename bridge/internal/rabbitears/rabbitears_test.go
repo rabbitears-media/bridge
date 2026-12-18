@@ -230,3 +230,19 @@ func TestVerify(t *testing.T) {
 	ok("first v1 matches", "t=1700000000,v1="+good+",v1="+bad, body, signed)
 	rejected("no v1 matches", "t=1700000000,v1="+bad+",v1="+bad, body, signed)
 }
+
+func TestRedirectIsAnError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://elsewhere.example/api/v2/requests/r1", http.StatusMovedPermanently)
+	}))
+	t.Cleanup(srv.Close)
+	h := srv.Client()
+	h.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	c := &rabbitears.Client{BaseURL: srv.URL, APIKey: "re_key", HTTP: h}
+	status := "processing"
+	_, err := c.UpdateRequest(context.Background(), "r1", rabbitears.Update{Status: &status})
+	want := "rabbitears: answered 301 Moved Permanently redirect to https://elsewhere.example/api/v2/requests/r1; use the final address"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
+}

@@ -60,7 +60,7 @@ func run(log *slog.Logger) error {
 	} else if err != nil {
 		return err
 	}
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := httpClient()
 	rec := reconcile.New(st, client, log, func() { pairing.Renew() })
 
 	srv := &http.Server{
@@ -87,6 +87,15 @@ func run(log *slog.Logger) error {
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return srv.Shutdown(shutdown)
+}
+
+// httpClient calls the server and the managers. It never follows a redirect, which would
+// turn a write into a GET and carry the credentials to another address.
+func httpClient() *http.Client {
+	return &http.Client{
+		Timeout:       30 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 
 func envOr(key, def string) string {

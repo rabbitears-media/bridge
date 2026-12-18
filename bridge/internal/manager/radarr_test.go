@@ -3,7 +3,9 @@ package manager_test
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -252,5 +254,23 @@ func wantRefused(t *testing.T, err error, status int, msg string) {
 	}
 	if r.Status != status || r.Message != msg {
 		t.Errorf("Refused = %+v, want {%d %q}", *r, status, msg)
+	}
+}
+
+func TestRedirectIsAnError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = io.WriteString(w, `[{"id":42,"tmdbId":603,"monitored":false,"hasFile":true}]`)
+			return
+		}
+		http.Redirect(w, r, "https://radarr.example/api/v3/movie/42", http.StatusMovedPermanently)
+	}))
+	t.Cleanup(srv.Close)
+	h := srv.Client()
+	h.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	_, err := manager.Radarr(manager.Config{URL: srv.URL}, h).Send(context.Background(), manager.Want{TMDBID: 603})
+	want := "radarr: answered 301 Moved Permanently redirect to https://radarr.example/api/v3/movie/42; use the final address"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
 	}
 }

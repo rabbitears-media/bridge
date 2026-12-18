@@ -22,7 +22,7 @@ type client struct {
 
 // do sends in as JSON when it is not nil and decodes a 2xx answer into out when it is not nil.
 // Every failure is a plain error naming the manager, retried on the next pass: a 401 or 403
-// wraps ErrKeyRefused, and any other non-2xx answer is a *statusError the caller may turn
+// wraps ErrKeyRefused, a 3xx names where it points (the caller's client follows none), and any other non-2xx answer is a *statusError the caller may turn
 // into a *Refused when it is about the title.
 func (c *client) do(ctx context.Context, method, path string, q url.Values, in, out any) error {
 	u := strings.TrimRight(c.c.URL, "/") + path
@@ -58,6 +58,8 @@ func (c *client) do(ctx context.Context, method, path string, q url.Values, in, 
 	switch {
 	case res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden:
 		return fmt.Errorf("%s: %w (%s)", c.name, ErrKeyRefused, res.Status)
+	case res.StatusCode >= 300 && res.StatusCode < 400:
+		return fmt.Errorf("%s: answered %s redirect to %s; use the final address", c.name, res.Status, res.Header.Get("Location"))
 	case res.StatusCode < 200 || res.StatusCode > 299:
 		return &statusError{name: c.name, method: method, path: path, status: res.StatusCode, text: res.Status, message: message(b)}
 	case out == nil:

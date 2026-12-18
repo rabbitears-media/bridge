@@ -21,7 +21,8 @@ type Deps struct {
 	Store      *store.Store
 	Reconciler *reconcile.Reconciler // nil serves a zero State and pokes nothing
 	Pairing    *Pairing
-	// HTTP calls the media managers when probing; nil is a client with a 30 s timeout.
+	// HTTP calls the media managers when probing; nil is a client with a 30 s timeout that
+	// follows no redirect.
 	HTTP *http.Client
 	// NewManager builds the manager a probe calls; nil is manager.New.
 	NewManager func(kind string, c manager.Config, h *http.Client) (manager.Manager, error)
@@ -47,7 +48,11 @@ func newServer(d Deps) *server {
 		s.poke, s.state = d.Reconciler.Poke, d.Reconciler.State
 	}
 	if s.HTTP == nil {
-		s.HTTP = &http.Client{Timeout: 30 * time.Second}
+		// Never follow a redirect: it would carry the API key to another address.
+		s.HTTP = &http.Client{
+			Timeout:       30 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
 	}
 	if s.NewManager == nil {
 		s.NewManager = manager.New
