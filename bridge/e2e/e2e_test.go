@@ -466,9 +466,9 @@ func startRadarr(t *testing.T) *fakeRadarr {
 		}
 		writeJSON(w, http.StatusOK, found)
 	})
-	mux.HandleFunc("GET /api/v3/movie/lookup/tmdb", func(w http.ResponseWriter, r *http.Request) {
-		id, _ := strconv.Atoi(r.URL.Query().Get("tmdbId"))
-		writeJSON(w, http.StatusOK, map[string]any{"tmdbId": id, "title": "The Matrix", "year": 1999, "images": []any{}})
+	mux.HandleFunc("GET /api/v3/movie/lookup", func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Query().Get("term"), "tmdb:"))
+		writeJSON(w, http.StatusOK, []map[string]any{{"tmdbId": id, "title": "The Matrix", "year": 1999, "images": []any{}}})
 	})
 	mux.HandleFunc("POST /api/v3/movie", func(w http.ResponseWriter, r *http.Request) {
 		var m map[string]any
