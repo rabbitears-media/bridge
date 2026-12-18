@@ -132,10 +132,10 @@ func (a admin) PutManager(ctx context.Context, req api.PutManagerRequestObject) 
 	case in.QualityProfileId <= 0 || in.RootFolder == "":
 		return api.PutManager400JSONResponse{BadRequestJSONResponse: badRequest("qualityProfileId and rootFolder are required")}, nil
 	}
-	key, err := a.apiKey(string(req.Kind), in.ApiKey)
+	key, err := a.apiKey(string(req.Kind), in.ApiKey, in.Url)
 	switch {
-	case errors.Is(err, errNoKey):
-		return api.PutManager400JSONResponse{BadRequestJSONResponse: badRequest(err.Error())}, nil
+	case keyMessage(err) != "":
+		return api.PutManager400JSONResponse{BadRequestJSONResponse: badRequest(keyMessage(err))}, nil
 	case err != nil:
 		return api.PutManager500JSONResponse{InternalJSONResponse: a.internal(err)}, nil
 	}
@@ -178,10 +178,10 @@ func (a admin) ProbeManager(ctx context.Context, req api.ProbeManagerRequestObje
 	case !validHTTPURL(in.Url):
 		return api.ProbeManager400JSONResponse{BadRequestJSONResponse: badRequest("url must be an http or https URL")}, nil
 	}
-	key, err := a.apiKey(string(req.Kind), in.ApiKey)
+	key, err := a.apiKey(string(req.Kind), in.ApiKey, in.Url)
 	switch {
-	case errors.Is(err, errNoKey):
-		return api.ProbeManager400JSONResponse{BadRequestJSONResponse: badRequest(err.Error())}, nil
+	case keyMessage(err) != "":
+		return api.ProbeManager400JSONResponse{BadRequestJSONResponse: badRequest(keyMessage(err))}, nil
 	case err != nil:
 		return api.ProbeManager500JSONResponse{InternalJSONResponse: a.internal(err)}, nil
 	}
@@ -212,10 +212,25 @@ func (a admin) ProbeManager(ctx context.Context, req api.ProbeManagerRequestObje
 
 var managerNames = map[api.ManagerKind]string{api.Radarr: "Radarr", api.Sonarr: "Sonarr"}
 
-var errNoKey = errors.New("apiKey is required: none is stored")
+var (
+	errNoKey      = errors.New("no key is stored")
+	errNewAddress = errors.New("the key is stored for another address")
+)
 
-// apiKey is the key from the request, or the stored one when it is omitted.
-func (a admin) apiKey(kind string, given *string) (string, error) {
+// keyMessage is the 400 message for a missing key, or "" for any other error.
+func keyMessage(err error) string {
+	switch {
+	case errors.Is(err, errNoKey):
+		return "apiKey is required: none is stored"
+	case errors.Is(err, errNewAddress):
+		return "Enter the API key for a new address"
+	}
+	return ""
+}
+
+// apiKey is the key from the request, or the stored one when it is omitted and
+// url is the stored address.
+func (a admin) apiKey(kind string, given *string, url string) (string, error) {
 	if given != nil && *given != "" {
 		return *given, nil
 	}
@@ -226,7 +241,11 @@ func (a admin) apiKey(kind string, given *string) (string, error) {
 	case err != nil:
 		return "", err
 	}
-	return m.APIKey, nil
+	key, ok := m.KeyFor(url)
+	if !ok {
+		return "", errNewAddress
+	}
+	return key, nil
 }
 
 func accountID(ctx context.Context) string {

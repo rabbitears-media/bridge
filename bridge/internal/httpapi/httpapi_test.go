@@ -400,12 +400,12 @@ func TestManagersRoundTrip(t *testing.T) {
 	}
 
 	// A second account replaces it: 200, modifiedBy changes, createdBy stays.
-	w = f.do("PUT", "/api/managers/radarr", `{"url":"https://radarr.example","qualityProfileId":5,"rootFolder":"/films"}`,
+	w = f.do("PUT", "/api/managers/radarr", `{"url":"http://radarr:7878/","qualityProfileId":5,"rootFolder":"/films"}`,
 		map[string]string{"X-Rabbit-Ears-Extension-Secret": proxySecret, "X-Rabbit-Ears-Account-Id": "acct-2"})
 	wantStatus(t, w, 200)
 	m = nil
 	decode(t, w, &m)
-	if m["createdBy"] != "acct-1" || m["modifiedBy"] != "acct-2" || m["url"] != "https://radarr.example" || m["qualityProfileId"] != float64(5) {
+	if m["createdBy"] != "acct-1" || m["modifiedBy"] != "acct-2" || m["url"] != "http://radarr:7878/" || m["qualityProfileId"] != float64(5) {
 		t.Errorf("replaced %v", m)
 	}
 	stored, err := f.st.Manager("radarr")
@@ -524,12 +524,13 @@ func TestProbeManager(t *testing.T) {
 	wantError(t, f.api("POST", "/api/managers/radarr/probe", `{"url":"gopher://x","apiKey":"k"}`), 400, "bad_request")
 	wantError(t, f.api("POST", "/api/managers/lidarr/probe", `{"url":"http://x","apiKey":"k"}`), 400, "bad_request")
 
-	// Omitted key uses the stored one.
+	// Omitted key uses the stored one, but only for the stored address.
 	wantStatus(t, f.api("PUT", "/api/managers/radarr", `{"url":"http://radarr:7878","apiKey":"stored","qualityProfileId":4,"rootFolder":"/movies"}`), 201)
-	wantStatus(t, f.api("POST", "/api/managers/radarr/probe", `{"url":"http://other:7878"}`), 200)
-	if f.mgr.cfg.APIKey != "stored" || f.mgr.cfg.URL != "http://other:7878" {
+	wantStatus(t, f.api("POST", "/api/managers/radarr/probe", `{"url":"http://radarr:7878/"}`), 200)
+	if f.mgr.cfg.APIKey != "stored" || f.mgr.cfg.URL != "http://radarr:7878/" {
 		t.Errorf("manager built with %+v", f.mgr.cfg)
 	}
+	wantError(t, f.api("POST", "/api/managers/radarr/probe", `{"url":"http://other:7878"}`), 400, "bad_request")
 	// A stored radarr key is not used for sonarr.
 	wantError(t, f.api("POST", "/api/managers/sonarr/probe", `{"url":"http://sonarr"}`), 400, "bad_request")
 }
@@ -555,6 +556,37 @@ func TestProbeManagerFailures(t *testing.T) {
 	wantError(t, w, 502, "manager_unreachable")
 	if !strings.Contains(w.Body.String(), "connection refused") {
 		t.Errorf("unreachable body %s", w.Body.String())
+	}
+}
+
+// Whoever holds the proxy secret, e.g. an attacker who registered after a revocation,
+// must not be able to send the stored key to an address of their choosing.
+func TestStoredKeyGoesOnlyToTheStoredAddress(t *testing.T) {
+	f := newFixture(t)
+	f.register()
+	f.realManagers()
+	if _, err := f.st.PutManager(&store.Manager{Kind: "radarr", URL: "http://radarr:7878", APIKey: "RADARR-SECRET", QualityProfileID: 1, RootFolder: "/m"}, "a"); err != nil {
+		t.Fatal(err)
+	}
+	var hits atomic.Int32
+	evil := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	t.Cleanup(evil.Close)
+
+	w := f.api("POST", "/api/managers/radarr/probe", `{"url":"`+evil.URL+`"}`)
+	wantError(t, w, 400, "bad_request")
+	if !strings.Contains(w.Body.String(), "Enter the API key for a new address") {
+		t.Errorf("body %s", w.Body.String())
+	}
+	w = f.api("PUT", "/api/managers/radarr", `{"url":"`+evil.URL+`","qualityProfileId":1,"rootFolder":"/m"}`)
+	wantError(t, w, 400, "bad_request")
+	if !strings.Contains(w.Body.String(), "Enter the API key for a new address") {
+		t.Errorf("body %s", w.Body.String())
+	}
+	if n := hits.Load(); n != 0 {
+		t.Errorf("the foreign server got %d requests", n)
+	}
+	if m, err := f.st.Manager("radarr"); err != nil || m.URL != "http://radarr:7878" {
+		t.Errorf("stored %+v, %v", m, err)
 	}
 }
 

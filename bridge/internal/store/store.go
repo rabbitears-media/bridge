@@ -4,6 +4,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/rabbitears-media/bridge/bridge/internal/db"
@@ -25,6 +26,12 @@ type Manager struct {
 	RootFolder            string
 	CreatedAt, ModifiedAt time.Time
 	CreatedBy, ModifiedBy string
+}
+
+// KeyFor returns the stored API key when url is the stored address, a trailing
+// slash aside: the key must never go to an address the admin did not save it for.
+func (m *Manager) KeyFor(url string) (string, bool) {
+	return m.APIKey, strings.TrimSuffix(m.URL, "/") == strings.TrimSuffix(url, "/")
 }
 
 // Store reads and writes the bridge's tables.
