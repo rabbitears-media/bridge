@@ -418,3 +418,34 @@ test("Remove still shows any other failure", async () => {
   expect(card.getByRole("alert").textContent).toBe("disk full");
   expect(card.getByText("Set up")).toBeTruthy();
 });
+
+test.each(["Save", "Remove"])(
+  "the card's controls are locked while %s is in flight",
+  async (what) => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const fake = bridge([radarr]);
+    const fetch = fake.host.fetch;
+    fake.host.fetch = async (path, init) => {
+      if (init?.method === "PUT" || init?.method === "DELETE") await gate;
+      return fetch(path, init);
+    };
+    const { radarr: card } = await show(fake);
+    const user = userEvent.setup();
+    if (what === "Remove") await user.click(card.getByRole("button", { name: "Remove" }));
+    await user.click(card.getByRole("button", { name: what }));
+    const locked = [
+      card.getByLabelText("URL"),
+      card.getByLabelText("API key"),
+      card.getByLabelText("Quality profile"),
+      card.getByLabelText("Root folder"),
+      card.getByRole("button", { name: "Test" }),
+      card.getByRole("button", { name: "Save" }),
+      ...card.getAllByRole("button", { name: /^(Remove|Cancel)$/ }),
+    ];
+    for (const el of locked) expect(el).toHaveProperty("disabled", true);
+    await act(async () => release());
+    for (const el of [card.getByLabelText("URL"), card.getByRole("button", { name: "Test" })])
+      expect(el).toHaveProperty("disabled", false);
+  },
+);

@@ -44,12 +44,15 @@ export function ManagerCard({
   const [probe, setProbe] = useState<Probe>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  // Set while Save or Remove is in flight: nothing may change under it.
+  const [locked, setLocked] = useState(false);
   const [asking, setAsking] = useState(false);
   // Counts probes started and edits made, so an answer for an old address is dropped.
   const generation = useRef(0);
 
-  async function run(work: () => Promise<void>) {
+  async function run(work: () => Promise<void>, lock = false) {
     setBusy(true);
+    setLocked(lock);
     setError(undefined);
     try {
       await work();
@@ -57,6 +60,7 @@ export function ManagerCard({
       setError(messageOf(x));
     } finally {
       setBusy(false);
+      setLocked(false);
     }
   }
 
@@ -121,7 +125,7 @@ export function ManagerCard({
       await call<Manager>(host, `/managers/${kind}`, { method: "PUT", body });
       setApiKey("");
       onChanged();
-    });
+    }, true);
   };
 
   const remove = () =>
@@ -137,7 +141,7 @@ export function ManagerCard({
       setFolder("");
       setProbe(undefined);
       onChanged();
-    });
+    }, true);
 
   const choices = !!probe;
   const profileOk = !!probe?.qualityProfiles.some((q) => String(q.id) === profile);
@@ -163,6 +167,7 @@ export function ManagerCard({
             type="text"
             placeholder={stored ? undefined : example}
             value={url}
+            disabled={locked}
             onChange={(e) => (setUrl(e.currentTarget.value), edited())}
             aria-invalid={error ? true : undefined}
             aria-describedby={shown ? errId : undefined}
@@ -175,6 +180,7 @@ export function ManagerCard({
             autoComplete="off"
             placeholder={stored ? "Saved; enter a new key to replace it" : "API key"}
             value={apiKey}
+            disabled={locked}
             onChange={(e) => (setApiKey(e.currentTarget.value), edited())}
           />
         </Field>
@@ -184,7 +190,7 @@ export function ManagerCard({
         >
           <select
             className="in"
-            disabled={!choices}
+            disabled={!choices || locked}
             value={profileOk ? profile : ""}
             onChange={(e) => setProfile(e.currentTarget.value)}
           >
@@ -207,7 +213,7 @@ export function ManagerCard({
         <Field label="Root folder" hint={choices ? undefined : "Test the connection to load these"}>
           <select
             className="in"
-            disabled={!choices}
+            disabled={!choices || locked}
             value={folderOk ? folder : ""}
             onChange={(e) => setFolder(e.currentTarget.value)}
           >
@@ -247,7 +253,12 @@ export function ManagerCard({
             Save
           </button>
           {stored && !asking ? (
-            <button type="button" className="ib danger" onClick={() => setAsking(true)}>
+            <button
+              type="button"
+              className="ib danger"
+              disabled={locked}
+              onClick={() => setAsking(true)}
+            >
               Remove
             </button>
           ) : null}
@@ -259,7 +270,12 @@ export function ManagerCard({
               <button type="button" className="ib danger" disabled={busy} onClick={remove}>
                 Remove
               </button>
-              <button type="button" className="ib" onClick={() => setAsking(false)}>
+              <button
+                type="button"
+                className="ib"
+                disabled={locked}
+                onClick={() => setAsking(false)}
+              >
                 Cancel
               </button>
             </span>
