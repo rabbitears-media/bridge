@@ -3,12 +3,9 @@ package manager
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 )
-
-var errNotImplemented = errors.New("not implemented")
 
 // Profile is a quality profile.
 type Profile struct {

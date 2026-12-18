@@ -29,12 +29,12 @@ type fake struct {
 	routes map[string]reply
 	mu     sync.Mutex
 	calls  []string
-	bodies map[string]string
+	bodies []string // parallel to calls
 }
 
 func newFake(t *testing.T, routes map[string]reply) (*fake, manager.Config) {
 	t.Helper()
-	f := &fake{t: t, routes: routes, bodies: map[string]string{}}
+	f := &fake{t: t, routes: routes}
 	srv := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(srv.Close)
 	// The trailing slash and base path are what users paste.
@@ -59,7 +59,7 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Lock()
 	f.calls = append(f.calls, key)
-	f.bodies[key] = string(body)
+	f.bodies = append(f.bodies, string(body))
 	f.mu.Unlock()
 	rep, ok := f.routes[key]
 	if !ok {
@@ -80,22 +80,37 @@ func (f *fake) wantCalls(want ...string) {
 	}
 }
 
-// body returns the JSON body sent with key, decoded.
-func (f *fake) body(key string) map[string]any {
-	f.t.Helper()
+// rawBodies returns the bodies sent with key, in order.
+func (f *fake) rawBodies(key string) []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var m map[string]any
-	if err := json.Unmarshal([]byte(f.bodies[key]), &m); err != nil {
-		f.t.Fatalf("%s body %q: %v", key, f.bodies[key], err)
+	var out []string
+	for i, c := range f.calls {
+		if c == key {
+			out = append(out, f.bodies[i])
+		}
 	}
-	return m
+	return out
 }
 
 func (f *fake) rawBody(key string) string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.bodies[key]
+	f.t.Helper()
+	b := f.rawBodies(key)
+	if len(b) != 1 {
+		f.t.Fatalf("%d requests %s, want 1", len(b), key)
+	}
+	return b[0]
+}
+
+// body returns the one JSON body sent with key, decoded.
+func (f *fake) body(key string) map[string]any {
+	f.t.Helper()
+	raw := f.rawBody(key)
+	var m map[string]any
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		f.t.Fatalf("%s body %q: %v", key, raw, err)
+	}
+	return m
 }
 
 // jsonEqual compares got with want after a JSON round trip of want.
@@ -112,5 +127,12 @@ func jsonEqual(t *testing.T, what string, got any, want string) {
 	wb, _ := json.Marshal(w)
 	if string(gb) != string(wb) {
 		t.Errorf("%s:\n got %s\nwant %s", what, gb, wb)
+	}
+}
+
+func jsonUnmarshal(t *testing.T, s string, v any) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(s), v); err != nil {
+		t.Fatalf("%q: %v", s, err)
 	}
 }

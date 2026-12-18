@@ -151,19 +151,22 @@ func TestErrors(t *testing.T) {
 		{"bare", reply{401, ``}, &manager.Refused{Status: 401, Message: "Unauthorized"}},
 		{"unavailable", reply{503, `{"message":"busy"}`}, nil},
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, c := newFake(t, map[string]reply{"GET /api/v3/system/status": tc.rep})
-			_, err := manager.Radarr(c, http.DefaultClient).Probe(context.Background())
-			if tc.refused != nil {
-				wantRefused(t, err, tc.refused.Status, tc.refused.Message)
-				return
-			}
-			var r *manager.Refused
-			if err == nil || errors.As(err, &r) || !strings.HasPrefix(err.Error(), "radarr: ") {
-				t.Errorf("err = %v, want a plain radarr error", err)
-			}
-		})
+	for _, kind := range []string{"radarr", "sonarr"} {
+		for _, tc := range cases {
+			t.Run(kind+"/"+tc.name, func(t *testing.T) {
+				_, c := newFake(t, map[string]reply{"GET /api/v3/system/status": tc.rep})
+				m, _ := manager.New(kind, c, http.DefaultClient)
+				_, err := m.Probe(context.Background())
+				if tc.refused != nil {
+					wantRefused(t, err, tc.refused.Status, tc.refused.Message)
+					return
+				}
+				var r *manager.Refused
+				if err == nil || errors.As(err, &r) || !strings.HasPrefix(err.Error(), kind+": ") {
+					t.Errorf("err = %v, want a plain %s error", err, kind)
+				}
+			})
+		}
 	}
 }
 
