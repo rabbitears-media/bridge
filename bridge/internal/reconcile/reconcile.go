@@ -171,6 +171,12 @@ func (p *pass) run(ctx context.Context) error {
 			continue
 		}
 		done, err := m.Imported(ctx, req.ExternalRef, seasonNumbers(req))
+		if errors.Is(err, manager.ErrGone) {
+			if err := p.fail(ctx, req, managerNames[kind]+" no longer has this title"); err != nil {
+				return err
+			}
+			continue
+		}
 		if err != nil {
 			p.failed(kind, err)
 			continue

@@ -34,6 +34,9 @@ type Want struct {
 	Seasons        []int
 }
 
+// ErrGone is wrapped by Imported's error when the manager no longer has the title.
+var ErrGone = errors.New("the title is gone")
+
 // ErrKeyRefused is wrapped by the error of a call the manager answered 401 or 403.
 var ErrKeyRefused = errors.New("the API key was refused")
 

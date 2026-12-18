@@ -152,7 +152,7 @@ func (s *sonarr) Imported(ctx context.Context, ref string, seasons []int) (bool,
 	}
 	var sr series
 	if err := s.do(ctx, http.MethodGet, "/api/v3/series/"+strconv.FormatInt(id, 10), nil, nil, &sr); err != nil {
-		return false, err
+		return false, s.gone(err)
 	}
 	for _, n := range seasons {
 		i := slices.IndexFunc(sr.Seasons, func(x season) bool { return x.SeasonNumber == n })

@@ -138,6 +138,17 @@ func TestRadarrImported(t *testing.T) {
 	}
 }
 
+func TestImportedReportsAGoneTitle(t *testing.T) {
+	for _, kind := range []string{"radarr", "sonarr"} {
+		path := map[string]string{"radarr": "movie", "sonarr": "series"}[kind]
+		_, c := newFake(t, map[string]reply{"GET /api/v3/" + path + "/42": {404, `{"message":"NotFound"}`}})
+		m, _ := manager.New(kind, c, http.DefaultClient)
+		if _, err := m.Imported(context.Background(), kind+":42", []int{1}); !errors.Is(err, manager.ErrGone) {
+			t.Errorf("%s: err = %v, want ErrGone", kind, err)
+		}
+	}
+}
+
 func TestImportedRejectsAForeignRef(t *testing.T) {
 	for _, ref := range []string{"sonarr:42", "radarr:", "radarr:x"} {
 		if _, err := manager.Radarr(manager.Config{URL: "http://127.0.0.1:1"}, http.DefaultClient).Imported(context.Background(), ref, nil); err == nil {

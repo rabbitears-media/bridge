@@ -96,7 +96,7 @@ func (r *radarr) Imported(ctx context.Context, ref string, _ []int) (bool, error
 	}
 	var m movie
 	if err := r.do(ctx, http.MethodGet, "/api/v3/movie/"+strconv.FormatInt(id, 10), nil, nil, &m); err != nil {
-		return false, err
+		return false, r.gone(err)
 	}
 	return m.HasFile, nil
 }

@@ -91,6 +91,14 @@ func answered(err error, status int) (*statusError, bool) {
 	return e, errors.As(err, &e) && e.status == status
 }
 
+// gone turns a 404 answer into ErrGone; other errors pass through.
+func (c *client) gone(err error) error {
+	if _, ok := answered(err, http.StatusNotFound); ok {
+		return fmt.Errorf("%s: %w", c.name, ErrGone)
+	}
+	return err
+}
+
 // refusedIf turns err into a *Refused when it is an answer with status; other errors pass through.
 func refusedIf(err error, status int) error {
 	e, ok := answered(err, status)

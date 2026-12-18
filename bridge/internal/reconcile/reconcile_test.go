@@ -329,6 +329,9 @@ func TestMarksImported(t *testing.T) {
 			[]string{`r1 {"importedAt":"` + nowJSON + `"}`}, []string{"sonarr:3 [2 4]"}, ""},
 		{"not yet", `{"id":"r1","kind":"movie","externalRef":"radarr:7"}`, no, nil, []string{"radarr:7 []"}, ""},
 		{"already imported", `{"id":"r1","kind":"movie","externalRef":"radarr:7","importedAt":"2026-01-01T00:00:00Z"}`, yes, nil, nil, ""},
+		{"gone", `{"id":"r1","kind":"show","externalRef":"sonarr:3","seasons":[{"number":1}]}`,
+			func(string) (bool, error) { return false, fmt.Errorf("sonarr: %w", manager.ErrGone) },
+			[]string{`r1 {"status":"failed","reason":"Sonarr no longer has this title"}`}, []string{"sonarr:3 [1]"}, ""},
 		{"manager error", `{"id":"r1","kind":"show","externalRef":"sonarr:3","seasons":[{"number":1}]}`,
 			func(string) (bool, error) { return false, errors.New("timeout") }, nil, []string{"sonarr:3 [1]"}, "Sonarr: timeout"},
 	} {
