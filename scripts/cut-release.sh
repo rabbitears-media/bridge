@@ -23,10 +23,11 @@ version_at() {
 }
 
 # state_of: one line saying whether origin/main can be tagged, ending in the
-# tag when it can. Returns 0 when it can, 1 when there is nothing to release.
+# tag when it can. Returns 0 when it can, 1 when there is nothing to release,
+# 2 when the version cannot be read.
 state_of() {
     local v tag newest
-    v="$(version_at origin/main)"
+    v="$(version_at origin/main)" || return 2
     tag="v$v"
     if git rev-parse --quiet --verify "refs/tags/$tag" >/dev/null; then
         echo "$v is released"
@@ -59,6 +60,7 @@ git fetch origin main --tags --quiet
 rc=0
 state="$(state_of)" || rc=$?
 [ -z "$state" ] || echo "$state"
+[ "$rc" -ne 2 ] || die "no version for origin/main"
 if [ "$rc" -ne 0 ]; then
     [ -z "$confirmed" ] || die "nothing is ready to release"
     exit 0
