@@ -1,4 +1,9 @@
 version: "2"
+
+# Lint compiles the e2e test, which only `make test-e2e` runs.
+run:
+  build-tags:
+    - e2e
 linters:
   default: standard
   enable:
