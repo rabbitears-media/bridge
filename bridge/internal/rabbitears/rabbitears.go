@@ -27,6 +27,8 @@ var (
 	// ErrNeedsUpdate is any other 403: the manifest asks for an operation the
 	// server has not approved.
 	ErrNeedsUpdate = errors.New("rabbitears: operation not approved")
+	// ErrNotFound is a 404: the request no longer exists.
+	ErrNotFound = errors.New("rabbitears: not found")
 
 	errBadSignature = errors.New("rabbitears: bad signature")
 )
@@ -112,6 +114,8 @@ func apiError(status int, raw []byte) error {
 		return ErrRequestsOff
 	case status == http.StatusForbidden:
 		return ErrNeedsUpdate
+	case status == http.StatusNotFound:
+		return ErrNotFound
 	}
 	msg := e.Message
 	if msg == "" {

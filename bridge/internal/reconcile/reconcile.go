@@ -219,8 +219,11 @@ func (p *pass) send(ctx context.Context, listed rabbitears.Request) error {
 	if !known { // a kind newer than this bridge: leave it for a bridge that knows it
 		return nil
 	}
-	// An admin may have declined it, or changed its seasons, since the list.
+	// An admin may have declined or deleted it, or changed its seasons, since the list.
 	fresh, err := p.re.GetRequest(ctx, listed.ID)
+	if errors.Is(err, rabbitears.ErrNotFound) {
+		return nil
+	}
 	if err != nil || fresh.Status != "approved" {
 		return err
 	}

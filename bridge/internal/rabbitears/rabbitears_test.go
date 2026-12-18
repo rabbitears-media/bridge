@@ -130,7 +130,7 @@ func TestErrorMapping(t *testing.T) {
 		{"requests off", 403, `{"code":"requests_off","message":"off"}`, rabbitears.ErrRequestsOff, ""},
 		{"needs update", 403, `{"code":"forbidden","message":"no"}`, rabbitears.ErrNeedsUpdate, ""},
 		{"403 not json", 403, `nope`, rabbitears.ErrNeedsUpdate, ""},
-		{"404", 404, `{"code":"not_found","message":"no such request"}`, nil, "404"},
+		{"404", 404, `{"code":"not_found","message":"no such request"}`, rabbitears.ErrNotFound, ""},
 		{"500 json", 500, `{"code":"internal","message":"boom"}`, nil, "boom"},
 		{"502 plain", 502, `bad gateway`, nil, "bad gateway"},
 	}
@@ -151,7 +151,7 @@ func TestErrorMapping(t *testing.T) {
 				t.Errorf("%s: %v is not %v", tc.name, err, tc.is)
 			}
 			if tc.is == nil {
-				for _, s := range []error{rabbitears.ErrUnauthorized, rabbitears.ErrRequestsOff, rabbitears.ErrNeedsUpdate} {
+				for _, s := range []error{rabbitears.ErrUnauthorized, rabbitears.ErrRequestsOff, rabbitears.ErrNeedsUpdate, rabbitears.ErrNotFound} {
 					if errors.Is(err, s) {
 						t.Errorf("%s: mapped to %v", tc.name, s)
 					}

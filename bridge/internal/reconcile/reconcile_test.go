@@ -40,6 +40,7 @@ type fakeRE struct {
 	mu        sync.Mutex
 	lists     map[string]string // status → JSON array
 	gets      map[string]string // id → JSON; else the approved list's entry, status approved
+	deleted   map[string]bool   // ids GET answers 404 for
 	fail      *answer           // answers every call when set
 	failPatch *answer           // answers every PATCH when set
 	patches   []string          // "<id> <body>"
@@ -92,7 +93,13 @@ func (f *fakeRE) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		got, ok := f.gets[id]
 		list := f.lists["approved"]
+		deleted := f.deleted[id]
 		f.mu.Unlock()
+		if deleted {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"code":"not_found","message":"no such request"}`)
+			return
+		}
 		if !ok {
 			var reqs []map[string]any
 			_ = json.Unmarshal([]byte(list), &reqs)
@@ -191,7 +198,7 @@ func newHarness(t *testing.T, registered bool, kinds ...string) *harness {
 	t.Helper()
 	h := &harness{
 		st:      store.New(dbtest.Open(t)),
-		re:      &fakeRE{t: t, lists: map[string]string{}, gets: map[string]string{}},
+		re:      &fakeRE{t: t, lists: map[string]string{}, gets: map[string]string{}, deleted: map[string]bool{}},
 		mgrs:    map[string]*fakeManager{},
 		configs: map[string]manager.Config{},
 	}
@@ -291,6 +298,22 @@ func TestSkipsARequestNoLongerApproved(t *testing.T) {
 		}
 		h.wantSynced(t, now, "")
 	}
+}
+
+// An admin can delete a request between the list and the send; the pass goes on.
+func TestSkipsARequestDeletedSinceTheList(t *testing.T) {
+	h := newHarness(t, true, "radarr")
+	h.re.set("approved", `[{"id":"r1","kind":"movie","tmdbId":1,"title":"A"},{"id":"r2","kind":"movie","tmdbId":2,"title":"B"}]`)
+	h.re.deleted["r1"] = true
+	h.mgrs["radarr"].send = func(manager.Want) (string, error) { return "radarr:8", nil }
+	if err := h.r.Once(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	h.wantPatches(t, `r2 {"status":"processing","externalRef":"radarr:8"}`)
+	if w := h.mgrs["radarr"].wants; len(w) != 1 || w[0].TMDBID != 2 {
+		t.Fatalf("wants: %+v", w)
+	}
+	h.wantSynced(t, now, "")
 }
 
 func TestSendsTheFreshCopy(t *testing.T) {
