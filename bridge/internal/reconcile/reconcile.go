@@ -7,9 +7,13 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/rabbitears-media/bridge/bridge/internal/db"
+	"github.com/rabbitears-media/bridge/bridge/internal/manager"
+	"github.com/rabbitears-media/bridge/bridge/internal/rabbitears"
 	"github.com/rabbitears-media/bridge/bridge/internal/store"
 )
 
@@ -29,6 +33,9 @@ type Reconciler struct {
 	now       func() time.Time
 	poke      chan struct{}
 
+	newManager func(kind string, c manager.Config, h *http.Client) (manager.Manager, error)
+	interval   time.Duration
+
 	mu    sync.Mutex // one pass at a time
 	smu   sync.Mutex // guards state
 	state State
@@ -37,11 +44,28 @@ type Reconciler struct {
 // New returns a Reconciler; onRevoked runs after the server revokes the
 // bridge's credentials and the registration is deleted.
 func New(s *store.Store, h *http.Client, log *slog.Logger, onRevoked func()) *Reconciler {
-	return &Reconciler{store: s, http: h, log: log, onRevoked: onRevoked, now: time.Now, poke: make(chan struct{}, 1)}
+	return &Reconciler{
+		store: s, http: h, log: log, onRevoked: onRevoked, now: time.Now, poke: make(chan struct{}, 1),
+		newManager: manager.New, interval: 5 * time.Minute,
+	}
 }
 
 // Run reconciles once at start, every five minutes, and on Poke, until ctx ends.
-func (r *Reconciler) Run(ctx context.Context) { <-ctx.Done() }
+func (r *Reconciler) Run(ctx context.Context) {
+	t := time.NewTicker(r.interval)
+	defer t.Stop()
+	for {
+		if err := r.Once(ctx); err != nil && ctx.Err() == nil {
+			r.log.Warn("reconcile pass stopped", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		case <-r.poke:
+		}
+	}
+}
 
 // Poke asks Run for a pass without waiting; pokes made before it starts one
 // coalesce into one.
@@ -52,11 +76,171 @@ func (r *Reconciler) Poke() {
 	}
 }
 
-// Once runs one pass.
+// Once runs one pass: it sends approved requests to their managers, then marks
+// the processing ones the managers have imported. It returns the error that
+// stopped the pass early; per-request errors only reach State.
 func (r *Reconciler) Once(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return errors.New("not implemented")
+	reg, err := r.store.Registration()
+	if errors.Is(err, db.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	rows, err := r.store.Managers()
+	if err != nil {
+		return err
+	}
+	managers := map[string]manager.Manager{}
+	for _, m := range rows {
+		mm, err := r.newManager(m.Kind, manager.Config{URL: m.URL, APIKey: m.APIKey, QualityProfileID: m.QualityProfileID, RootFolder: m.RootFolder}, r.http)
+		if err != nil {
+			return err
+		}
+		managers[m.Kind] = mm
+	}
+	p := &pass{Reconciler: r, re: &rabbitears.Client{BaseURL: reg.ServerURL, APIKey: reg.APIKey, HTTP: r.http}, managers: managers}
+	if err := p.run(ctx); err != nil {
+		return r.stopped(err)
+	}
+	at := r.now()
+	r.update(func(s *State) { s.LastSyncAt, s.LastError = &at, p.lastError })
+	return nil
+}
+
+// stopped records why the server's answer stopped a pass.
+func (r *Reconciler) stopped(err error) error {
+	switch {
+	case errors.Is(err, rabbitears.ErrUnauthorized):
+		if derr := r.store.DeleteRegistration(); derr != nil {
+			return derr
+		}
+		r.log.Info("the server revoked the bridge's credentials")
+		r.onRevoked()
+	case errors.Is(err, rabbitears.ErrRequestsOff):
+		r.update(func(s *State) { s.RequestsOff, s.LastError = true, "" })
+		return nil
+	case errors.Is(err, rabbitears.ErrNeedsUpdate):
+		r.update(func(s *State) { s.NeedsUpdate, s.LastError = true, "" })
+	default:
+		r.update(func(s *State) { s.LastError = err.Error() })
+	}
+	return err
+}
+
+func (r *Reconciler) update(f func(*State)) {
+	r.smu.Lock()
+	defer r.smu.Unlock()
+	f(&r.state)
+}
+
+type pass struct {
+	*Reconciler
+	re        *rabbitears.Client
+	managers  map[string]manager.Manager
+	lastError string
+}
+
+var (
+	managerKinds = map[string]string{"movie": "radarr", "show": "sonarr"}
+	managerNames = map[string]string{"radarr": "Radarr", "sonarr": "Sonarr"}
+)
+
+// run returns only the server's errors; managers' errors go to lastError.
+func (p *pass) run(ctx context.Context) error {
+	approved, err := p.re.ListRequests(ctx, "approved")
+	if err != nil {
+		return err
+	}
+	p.update(func(s *State) { s.NeedsUpdate, s.RequestsOff = false, false })
+	for _, req := range approved {
+		if err := p.send(ctx, req); err != nil {
+			return err
+		}
+	}
+	processing, err := p.re.ListRequests(ctx, "processing")
+	if err != nil {
+		return err
+	}
+	for _, req := range processing {
+		kind, _, _ := strings.Cut(req.ExternalRef, ":")
+		m, ok := p.managers[kind]
+		if req.ImportedAt != nil || !ok {
+			continue
+		}
+		done, err := m.Imported(ctx, req.ExternalRef, seasonNumbers(req))
+		if err != nil {
+			p.failed(kind, err)
+			continue
+		}
+		if done {
+			at := p.now().UTC().Truncate(time.Second)
+			if _, err := p.re.UpdateRequest(ctx, req.ID, rabbitears.Update{ImportedAt: &at}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (p *pass) send(ctx context.Context, req rabbitears.Request) error {
+	kind := managerKinds[req.Kind]
+	m, ok := p.managers[kind]
+	switch {
+	case !ok:
+		return p.fail(ctx, req, managerNames[kind]+" is not set up in the bridge")
+	case kind == "sonarr" && req.TVDBID == nil:
+		return p.fail(ctx, req, "This show has no TVDB id, which Sonarr needs")
+	}
+	w := manager.Want{TMDBID: req.TMDBID, Title: req.Title, Seasons: seasonNumbers(req)}
+	if req.TVDBID != nil {
+		w.TVDBID = *req.TVDBID
+	}
+	ref, err := m.Send(ctx, w)
+	var refused *manager.Refused
+	switch {
+	case errors.As(err, &refused):
+		return p.fail(ctx, req, truncate(refused.Message, maxReason))
+	case err != nil:
+		p.failed(kind, err)
+		return nil
+	}
+	status := "processing"
+	_, err = p.re.UpdateRequest(ctx, req.ID, rabbitears.Update{Status: &status, ExternalRef: &ref})
+	return err
+}
+
+func (p *pass) fail(ctx context.Context, req rabbitears.Request, reason string) error {
+	status := "failed"
+	_, err := p.re.UpdateRequest(ctx, req.ID, rabbitears.Update{Status: &status, Reason: &reason})
+	return err
+}
+
+// failed remembers a manager's error; the request stays as it is for the next pass.
+func (p *pass) failed(kind string, err error) {
+	p.lastError = managerNames[kind] + ": " + err.Error()
+	p.log.Warn("media manager failed", "manager", kind, "error", err)
+}
+
+// maxReason is the server's limit on a request's reason, in characters.
+const maxReason = 500
+
+func truncate(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
+}
+
+// seasonNumbers is nil for a movie.
+func seasonNumbers(req rabbitears.Request) []int {
+	var n []int
+	for _, s := range req.Seasons {
+		n = append(n, s.Number)
+	}
+	return n
 }
 
 // State returns what the last pass learned.
