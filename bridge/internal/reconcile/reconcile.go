@@ -191,12 +191,19 @@ func (p *pass) run(ctx context.Context) error {
 	return nil
 }
 
-func (p *pass) send(ctx context.Context, req rabbitears.Request) error {
-	kind, known := managerKinds[req.Kind]
+func (p *pass) send(ctx context.Context, listed rabbitears.Request) error {
+	kind, known := managerKinds[listed.Kind]
+	if !known { // a kind newer than this bridge: leave it for a bridge that knows it
+		return nil
+	}
+	// An admin may have declined it, or changed its seasons, since the list.
+	fresh, err := p.re.GetRequest(ctx, listed.ID)
+	if err != nil || fresh.Status != "approved" {
+		return err
+	}
+	req := *fresh
 	m, ok := p.managers[kind]
 	switch {
-	case !known: // a kind newer than this bridge: leave it for a bridge that knows it
-		return nil
 	case !ok:
 		return p.fail(ctx, req, managerNames[kind]+" is not set up in the bridge")
 	case kind == "sonarr" && req.TVDBID == nil:

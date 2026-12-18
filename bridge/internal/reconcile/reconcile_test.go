@@ -2,6 +2,7 @@ package reconcile
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -38,6 +39,7 @@ type fakeRE struct {
 
 	mu        sync.Mutex
 	lists     map[string]string // status → JSON array
+	gets      map[string]string // id → JSON; else the approved list's entry, status approved
 	fail      *answer           // answers every call when set
 	failPatch *answer           // answers every PATCH when set
 	patches   []string          // "<id> <body>"
@@ -85,6 +87,28 @@ func (f *fakeRE) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			list = "[]"
 		}
 		_, _ = io.WriteString(w, list)
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v2/requests/"):
+		id := strings.TrimPrefix(r.URL.Path, "/api/v2/requests/")
+		f.mu.Lock()
+		got, ok := f.gets[id]
+		list := f.lists["approved"]
+		f.mu.Unlock()
+		if !ok {
+			var reqs []map[string]any
+			_ = json.Unmarshal([]byte(list), &reqs)
+			for _, req := range reqs {
+				if req["id"] == id {
+					req["status"] = "approved"
+					b, _ := json.Marshal(req)
+					got, ok = string(b), true
+				}
+			}
+		}
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = io.WriteString(w, got)
 	case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/api/v2/requests/"):
 		if failPatch != nil {
 			w.WriteHeader(failPatch.status)
@@ -167,7 +191,7 @@ func newHarness(t *testing.T, registered bool, kinds ...string) *harness {
 	t.Helper()
 	h := &harness{
 		st:      store.New(dbtest.Open(t)),
-		re:      &fakeRE{t: t, lists: map[string]string{}},
+		re:      &fakeRE{t: t, lists: map[string]string{}, gets: map[string]string{}},
 		mgrs:    map[string]*fakeManager{},
 		configs: map[string]manager.Config{},
 	}
@@ -246,6 +270,39 @@ func TestSendsApprovedShow(t *testing.T) {
 	}
 	h.wantPatches(t, `r2 {"status":"processing","externalRef":"sonarr:9"}`)
 	if w := h.mgrs["sonarr"].wants; !reflect.DeepEqual(w, []manager.Want{{TMDBID: 1399, TVDBID: 121361, Title: "GoT", Seasons: []int{1, 3}}}) {
+		t.Fatalf("wants: %+v", w)
+	}
+}
+
+// An admin can decline a request between the list and the send.
+func TestSkipsARequestNoLongerApproved(t *testing.T) {
+	for _, kinds := range [][]string{{"radarr"}, {}} {
+		h := newHarness(t, true, kinds...)
+		h.re.set("approved", `[{"id":"r1","kind":"movie","tmdbId":603,"title":"The Matrix","status":"approved"}]`)
+		h.re.gets["r1"] = `{"id":"r1","kind":"movie","tmdbId":603,"title":"The Matrix","status":"declined"}`
+		if err := h.r.Once(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		h.wantPatches(t)
+		for k, m := range h.mgrs {
+			if len(m.wants) != 0 {
+				t.Fatalf("%s sent %+v", k, m.wants)
+			}
+		}
+		h.wantSynced(t, now, "")
+	}
+}
+
+func TestSendsTheFreshCopy(t *testing.T) {
+	h := newHarness(t, true, "sonarr")
+	h.re.set("approved", `[{"id":"r2","kind":"show","tmdbId":1399,"title":"GoT","status":"approved","seasons":[{"number":1}]}]`)
+	h.re.gets["r2"] = `{"id":"r2","kind":"show","tmdbId":1399,"tvdbId":121361,"title":"GoT","status":"approved","seasons":[{"number":1},{"number":2}]}`
+	h.mgrs["sonarr"].send = func(manager.Want) (string, error) { return "sonarr:9", nil }
+	if err := h.r.Once(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	h.wantPatches(t, `r2 {"status":"processing","externalRef":"sonarr:9"}`)
+	if w := h.mgrs["sonarr"].wants; !reflect.DeepEqual(w, []manager.Want{{TMDBID: 1399, TVDBID: 121361, Title: "GoT", Seasons: []int{1, 2}}}) {
 		t.Fatalf("wants: %+v", w)
 	}
 }
@@ -389,7 +446,7 @@ func TestServerAnswers(t *testing.T) {
 				return s.LastError == "rabbitears: server answered 500: boom" && s.LastSyncAt == nil && !s.NeedsUpdate && !s.RequestsOff
 			}, 1},
 		{"update not approved", nil, &answer{403, `{"code":"forbidden"}`}, rabbitears.ErrNeedsUpdate,
-			func(s State) bool { return s.NeedsUpdate && s.LastSyncAt == nil }, 2},
+			func(s State) bool { return s.NeedsUpdate && s.LastSyncAt == nil }, 3},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHarness(t, true, "radarr")
