@@ -329,3 +329,40 @@ test("a manager reload that answers after a newer one is ignored", async () => {
   await act(async () => release());
   expect(card.getByText("Set up")).toBeTruthy();
 });
+
+test("a stored choice the manager no longer has is not replaced; Save waits for a new one", async () => {
+  const gone: Probe = {
+    version: "5.14.0",
+    qualityProfiles: [{ id: 1, name: "Any" }],
+    rootFolders: [{ path: "/media/a", freeSpace: 1.2e12 }],
+  };
+  const fake = bridge([radarr], { "POST /managers/radarr/probe": { body: gone } });
+  const { radarr: card } = await show(fake);
+  const profile = card.getByLabelText("Quality profile");
+  const folder = card.getByLabelText("Root folder");
+  expect(profile).toHaveProperty("value", "");
+  expect(folder).toHaveProperty("value", "");
+  expect(card.getAllByRole("option", { name: "Choose…" })).toHaveLength(2);
+  expect(card.getByRole("alert").textContent).toBe(
+    "2 no longer exists in Radarr; choose another. /media/b no longer exists in Radarr; choose another.",
+  );
+  expect(card.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
+
+  const user = userEvent.setup();
+  await user.click(card.getByRole("button", { name: "Test" }));
+  expect(profile).toHaveProperty("value", "");
+  expect(card.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
+
+  await user.selectOptions(profile, "1");
+  expect(card.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
+  await user.selectOptions(folder, "/media/a");
+  expect(card.getByRole("button", { name: "Save" })).toHaveProperty("disabled", false);
+  expect(card.queryByRole("option", { name: "Choose…" })).toBeNull();
+  expect(card.queryByRole("alert")).toBeNull();
+  await user.click(card.getByRole("button", { name: "Save" }));
+  expect(sent(fake, "PUT", "/managers/radarr")[0].body).toStrictEqual({
+    url: "http://radarr:7878",
+    qualityProfileId: 1,
+    rootFolder: "/media/a",
+  });
+});

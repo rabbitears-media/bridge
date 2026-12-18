@@ -18,7 +18,8 @@ const free = (bytes: number) => {
   return tb >= 1 ? `${Number(tb.toFixed(1))} TB` : `${Math.round(bytes / 1e9)} GB`;
 };
 
-/** Keeps the choice when the options still hold it, else takes the first option. */
+/** Keeps the choice when the options still hold it, else takes the first option. A set-up
+ * manager's choice is never replaced: it shows as lost until the admin picks another. */
 const keep = (choice: string, options: string[]) =>
   options.includes(choice) ? choice : (options[0] ?? "");
 
@@ -75,18 +76,20 @@ export function ManagerCard({
     setProbe(undefined);
   };
   const accept = (found: Probe) => {
-    setProfile((p) =>
-      keep(
-        p,
-        found.qualityProfiles.map((q) => String(q.id)),
-      ),
-    );
-    setFolder((f) =>
-      keep(
-        f,
-        found.rootFolders.map((r) => r.path),
-      ),
-    );
+    if (!stored) {
+      setProfile((p) =>
+        keep(
+          p,
+          found.qualityProfiles.map((q) => String(q.id)),
+        ),
+      );
+      setFolder((f) =>
+        keep(
+          f,
+          found.rootFolders.map((r) => r.path),
+        ),
+      );
+    }
     setProbe(found);
   };
   const test = () =>
@@ -134,6 +137,15 @@ export function ManagerCard({
     });
 
   const choices = !!probe;
+  const profileOk = !!probe?.qualityProfiles.some((q) => String(q.id) === profile);
+  const folderOk = !!probe?.rootFolders.some((r) => r.path === folder);
+  const lost = [
+    ...(choices && profile && !profileOk ? [profile] : []),
+    ...(choices && folder && !folderOk ? [folder] : []),
+  ]
+    .map((v) => `${v} no longer exists in ${name}; choose another.`)
+    .join(" ");
+  const shown = error ?? (lost || undefined);
   return (
     <Card
       title={`${name} — ${what}`}
@@ -150,7 +162,7 @@ export function ManagerCard({
             value={url}
             onChange={(e) => (setUrl(e.currentTarget.value), edited())}
             aria-invalid={error ? true : undefined}
-            aria-describedby={error ? errId : undefined}
+            aria-describedby={shown ? errId : undefined}
           />
         </Field>
         <Field label="API key">
@@ -170,9 +182,14 @@ export function ManagerCard({
           <select
             className="in"
             disabled={!choices}
-            value={profile}
+            value={profileOk ? profile : ""}
             onChange={(e) => setProfile(e.currentTarget.value)}
           >
+            {choices && !profileOk ? (
+              <option value="" disabled>
+                Choose…
+              </option>
+            ) : null}
             {probe ? (
               probe.qualityProfiles.map((q) => (
                 <option key={q.id} value={q.id}>
@@ -188,9 +205,14 @@ export function ManagerCard({
           <select
             className="in"
             disabled={!choices}
-            value={folder}
+            value={folderOk ? folder : ""}
             onChange={(e) => setFolder(e.currentTarget.value)}
           >
+            {choices && !folderOk ? (
+              <option value="" disabled>
+                Choose…
+              </option>
+            ) : null}
             {probe ? (
               probe.rootFolders.map((r) => (
                 <option key={r.path} value={r.path}>
@@ -207,9 +229,9 @@ export function ManagerCard({
             {name} {probe.version} answered
           </p>
         ) : null}
-        {error ? (
+        {shown ? (
           <div id={errId}>
-            <ErrorLine message={error} />
+            <ErrorLine message={shown} />
           </div>
         ) : (
           <ErrorLine />
@@ -218,7 +240,7 @@ export function ManagerCard({
           <button type="button" className="ib" disabled={busy} onClick={test}>
             Test
           </button>
-          <button type="submit" className="ib p" disabled={busy || !choices || !profile || !folder}>
+          <button type="submit" className="ib p" disabled={busy || !profileOk || !folderOk}>
             Save
           </button>
           {stored && !asking ? (
