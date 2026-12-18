@@ -1,0 +1,8 @@
+[
+  {
+    "date": "2026-12-17",
+    "changes": [
+      "First release: sends approved requests to Radarr and Sonarr, with a Media managers page in the Rabbit Ears admin."
+    ]
+  }
+]

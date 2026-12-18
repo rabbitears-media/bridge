@@ -1,0 +1,32 @@
+name: tooling
+description: >
+  Go and Node, which a gate of either stack needs: the bridge's build embeds
+  the web build.
+inputs:
+  cache:
+    description: >
+      Names the job's Go cache. Each job keeps its own, since a cache holds
+      only what the job that first saved it compiled.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v7
+      with:
+        go-version-file: bridge/go.mod
+        cache: false
+    - id: go
+      shell: bash
+      run: echo "cache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v6
+      with:
+        path: |
+          ~/go/pkg/mod
+          ~/.cache/golangci-lint
+          ${{ steps.go.outputs.cache }}
+        key: go-${{ runner.os }}-${{ inputs.cache }}-${{ hashFiles('bridge/go.sum') }}
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24
+        cache: npm
+        cache-dependency-path: web/package-lock.json

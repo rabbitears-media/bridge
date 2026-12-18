@@ -1,0 +1,56 @@
+name: ci
+
+# `checks` runs every stack's style and lint once; every other job waits for
+# it. Then each stack's build and tests (stack.yaml) run on their own.
+#
+# `branches` is spelled out: a bare `push:` also matches tags.
+on:
+  push:
+    branches: ['**']
+
+jobs:
+  # -k and the loop let every stack report, whichever fails first.
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/tooling
+        with:
+          cache: checks
+      # The golangci-lint `make lint` builds, kept for its release and the Go
+      # that built it: one built by an older Go refuses a newer go.mod.
+      - id: golangci
+        run: echo "key=golangci-lint-$(sed -n 's/^GOLANGCI_LINT_VERSION := //p' bridge/Makefile)-$(go env GOVERSION)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        with:
+          path: bridge/build/tools
+          key: ${{ runner.os }}-${{ steps.golangci.outputs.key }}
+      - run: make -C bridge deps
+      - run: make -C web deps
+      - run: |
+          status=0
+          for s in bridge web; do make -k -C "$s" style lint || status=1; done
+          exit "$status"
+
+  scripts:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/release-notes-test.sh
+
+  bridge:
+    needs: checks
+    uses: ./.github/workflows/stack.yaml
+    with:
+      stack: bridge
+      tests: '["test-unit"]'
+
+  web:
+    needs: checks
+    uses: ./.github/workflows/stack.yaml
+    with:
+      stack: web
+      tests: '["test-unit"]'

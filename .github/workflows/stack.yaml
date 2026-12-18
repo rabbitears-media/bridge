@@ -1,0 +1,50 @@
+name: stack
+
+# One stack's build and tests, each job one `make` target, which ci runs once
+# its checks pass. No test reads what `build` makes, so neither waits for the
+# other.
+on:
+  workflow_call:
+    inputs:
+      stack:
+        description: The stack's directory.
+        type: string
+        required: true
+      tests:
+        description: The stack's test targets as a JSON list.
+        type: string
+        required: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/tooling
+        with:
+          cache: ${{ inputs.stack }}-build
+      - run: make -C ${{ inputs.stack }} deps
+      - run: make -C ${{ inputs.stack }} build
+
+  test:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(inputs.tests) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/tooling
+        with:
+          cache: ${{ inputs.stack }}-${{ matrix.target }}
+      - run: make -C ${{ inputs.stack }} deps
+      - run: make -C ${{ inputs.stack }} ${{ matrix.target }}
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.stack }}-${{ matrix.target }}
+          path: ${{ inputs.stack }}/test-results
+          if-no-files-found: ignore

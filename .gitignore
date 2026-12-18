@@ -1,0 +1,8 @@
+build/
+dist/
+node_modules/
+.envrc.local
+.DS_Store
+*.tsbuildinfo
+.optim-jev/
+.wt/
