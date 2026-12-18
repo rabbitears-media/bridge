@@ -17,6 +17,16 @@ import (
 
 func (s *server) register(w http.ResponseWriter, r *http.Request) {
 	if _, err := s.Store.Registration(); err == nil {
+		// A server that revoked the bridge cannot say so; ask it before refusing.
+		registered, err := s.check(r.Context())
+		if err != nil {
+			s.Log.Warn("register: checking the current registration", "error", err)
+		}
+		if !registered {
+			writeError(w, http.StatusConflict, api.ErrorCodeBadRequest,
+				"This bridge's previous registration was revoked; it has a new pairing code. Add it again with that code.")
+			return
+		}
 		writeError(w, http.StatusConflict, api.ErrorCodeBadRequest, "already registered")
 		return
 	} else if !errors.Is(err, db.ErrNotFound) {

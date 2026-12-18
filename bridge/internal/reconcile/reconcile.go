@@ -110,6 +110,29 @@ func (r *Reconciler) Once(ctx context.Context) error {
 	return nil
 }
 
+// Check asks the server whether the registration still holds, with one list
+// call, and handles a revocation as a pass does. It reports whether a
+// registration remains; err is any other failure, which leaves it in place.
+func (r *Reconciler) Check(ctx context.Context) (registered bool, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	reg, err := r.store.Registration()
+	switch {
+	case errors.Is(err, db.ErrNotFound):
+		return false, nil
+	case err != nil:
+		return true, err
+	}
+	re := &rabbitears.Client{BaseURL: reg.ServerURL, APIKey: reg.APIKey, HTTP: r.http}
+	if _, err := re.ListRequests(ctx, "approved"); err != nil {
+		if err := r.stopped(err); !errors.Is(err, rabbitears.ErrUnauthorized) {
+			return true, err
+		}
+		return false, nil
+	}
+	return true, nil
+}
+
 // stopped records why the server's answer stopped a pass.
 func (r *Reconciler) stopped(err error) error {
 	switch {

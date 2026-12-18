@@ -4,6 +4,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"io/fs"
 	"log/slog"
@@ -36,16 +37,20 @@ const maxBody = 1 << 20
 
 type server struct {
 	Deps
-	// poke and state are Deps.Reconciler's, replaceable by tests.
+	// poke, state and check are Deps.Reconciler's, replaceable by tests.
 	poke  func()
 	state func() reconcile.State
+	check func(context.Context) (registered bool, err error)
 	seen  deliveries
 }
 
 func newServer(d Deps) *server {
-	s := &server{Deps: d, poke: func() {}, state: func() reconcile.State { return reconcile.State{} }}
+	s := &server{
+		Deps: d, poke: func() {}, state: func() reconcile.State { return reconcile.State{} },
+		check: func(context.Context) (bool, error) { return true, nil },
+	}
 	if d.Reconciler != nil {
-		s.poke, s.state = d.Reconciler.Poke, d.Reconciler.State
+		s.poke, s.state, s.check = d.Reconciler.Poke, d.Reconciler.State, d.Reconciler.Check
 	}
 	if s.HTTP == nil {
 		// Never follow a redirect: it would carry the API key to another address.

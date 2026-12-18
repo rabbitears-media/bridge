@@ -445,6 +445,10 @@ func TestServerAnswers(t *testing.T) {
 			func(s State) bool {
 				return s.LastError == "rabbitears: server answered 500: boom" && s.LastSyncAt == nil && !s.NeedsUpdate && !s.RequestsOff
 			}, 1},
+		{"rate limited", &answer{429, `{"code":"rate_limited","message":"slow down"}`}, nil, errAny,
+			func(s State) bool {
+				return s.LastError == "rabbitears: server answered 429: slow down" && s.LastSyncAt == nil && !s.NeedsUpdate && !s.RequestsOff
+			}, 1},
 		{"update not approved", nil, &answer{403, `{"code":"forbidden"}`}, rabbitears.ErrNeedsUpdate,
 			func(s State) bool { return s.NeedsUpdate && s.LastSyncAt == nil }, 3},
 	} {
@@ -478,6 +482,39 @@ func TestServerAnswers(t *testing.T) {
 
 // errAny stands for any error in TestServerAnswers.
 var errAny = errors.New("any")
+
+func TestCheck(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		fail       *answer
+		registered bool
+		revoked    int32
+	}{
+		{"valid", nil, true, 0},
+		{"revoked", &answer{401, `{"code":"unauthorized"}`}, false, 1},
+		{"rate limited", &answer{429, ``}, true, 0},
+		{"server error", &answer{500, ``}, true, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t, true)
+			h.re.answer(c.fail, nil)
+			registered, _ := h.r.Check(context.Background())
+			if registered != c.registered || h.revoked.Load() != c.revoked {
+				t.Fatalf("registered %v, revoked %d", registered, h.revoked.Load())
+			}
+			if _, err := h.st.Registration(); errors.Is(err, db.ErrNotFound) == c.registered {
+				t.Fatalf("registration: %v", err)
+			}
+			if _, calls := h.re.sent(); calls != 1 {
+				t.Fatalf("%d calls", calls)
+			}
+		})
+	}
+	h := newHarness(t, false)
+	if registered, err := h.r.Check(context.Background()); registered || err != nil {
+		t.Fatalf("unregistered: %v, %v", registered, err)
+	}
+}
 
 func TestRevokedDeletesRegistration(t *testing.T) {
 	h := newHarness(t, true, "radarr")

@@ -252,6 +252,56 @@ func TestRegister(t *testing.T) {
 	wantError(t, f.do("POST", "/register", registerBody(code), nil), 409, "bad_request")
 }
 
+// A server that revoked the bridge cannot tell it so; a new registration checks the old one.
+func TestRegisterChecksTheOldRegistration(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		status  int
+		revoked bool
+	}{
+		{"revoked", 401, true},
+		{"valid", 200, false},
+		{"rate limited", 429, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var calls atomic.Int32
+			old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(c.status)
+				_, _ = io.WriteString(w, `[]`)
+			}))
+			t.Cleanup(old.Close)
+			log := slog.New(slog.DiscardHandler)
+			st := store.New(dbtest.Open(t))
+			pair := NewPairing(log)
+			rec := reconcile.New(st, old.Client(), log, func() { pair.Renew() })
+			h := New(Deps{Store: st, Reconciler: rec, Pairing: pair, Log: log})
+			if err := st.SaveRegistration(&store.Registration{ExtensionID: "bridge", ServerURL: old.URL, APIKey: "k", WebhookSecret: "w", ProxySecret: "p", CreatedAt: db.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequest("POST", "/register", strings.NewReader(registerBody("AAAA-AAAA"))))
+			wantError(t, w, 409, "bad_request")
+			if calls.Load() != 1 {
+				t.Errorf("%d calls to the old server", calls.Load())
+			}
+			_, err := st.Registration()
+			if c.revoked {
+				if !strings.Contains(w.Body.String(), "previous registration was revoked") || !errors.Is(err, db.ErrNotFound) || pair.Code() == "" {
+					t.Fatalf("body %s; registration %v; code %q", w.Body.String(), err, pair.Code())
+				}
+				w = httptest.NewRecorder()
+				h.ServeHTTP(w, httptest.NewRequest("POST", "/register", strings.NewReader(registerBody(pair.Code()))))
+				wantStatus(t, w, 204)
+				return
+			}
+			if !strings.Contains(w.Body.String(), "already registered") || err != nil {
+				t.Fatalf("body %s; registration %v", w.Body.String(), err)
+			}
+		})
+	}
+}
+
 func TestRegisterWithoutAPairingCodeIsForbidden(t *testing.T) {
 	f := newFixture(t) // no Renew: no code exists
 	wantError(t, f.do("POST", "/register", registerBody(""), nil), 400, "bad_request")
