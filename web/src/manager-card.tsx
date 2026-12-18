@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useEffectEvent, useId, useRef, useState } from "react";
-import { call, messageOf } from "./api.ts";
+import { ApiError, call, messageOf } from "./api.ts";
 import type { Host } from "./host.ts";
 import type { components } from "./schema.gen.ts";
 import { Card, ErrorLine, Field } from "./ui.tsx";
@@ -127,7 +127,9 @@ export function ManagerCard({
   const remove = () =>
     run(async () => {
       edited();
-      await call<void>(host, `/managers/${kind}`, { method: "DELETE" });
+      await call<void>(host, `/managers/${kind}`, { method: "DELETE" }).catch((x) => {
+        if (!(x instanceof ApiError && x.status === 404)) throw x; // already gone
+      });
       setAsking(false);
       setUrl("");
       setApiKey("");

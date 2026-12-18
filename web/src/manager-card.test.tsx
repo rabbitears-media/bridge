@@ -388,3 +388,33 @@ test("Remove cancels an on-load probe still in flight", async () => {
   expect(card.getByLabelText("Quality profile")).toHaveProperty("value", "");
   expect(card.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
 });
+
+test("Remove treats a 404 as removed", async () => {
+  const held = [radarr];
+  const fake = bridge(held, {
+    "DELETE /managers/radarr": () => (
+      held.splice(0),
+      { status: 404, body: { code: "not_found", message: "no such manager" } }
+    ),
+    "GET /managers": () => ({ body: held }),
+  });
+  const { radarr: card } = await show(fake);
+  const user = userEvent.setup();
+  await user.click(card.getByRole("button", { name: "Remove" }));
+  await user.click(card.getByRole("button", { name: "Remove" }));
+  expect(card.getByText("Not set up")).toBeTruthy();
+  expect(card.queryByRole("button", { name: "Remove" })).toBeNull();
+  expect(card.queryByText("no such manager")).toBeNull();
+});
+
+test("Remove still shows any other failure", async () => {
+  const fake = bridge([radarr], {
+    "DELETE /managers/radarr": { status: 500, body: { code: "internal", message: "disk full" } },
+  });
+  const { radarr: card } = await show(fake);
+  const user = userEvent.setup();
+  await user.click(card.getByRole("button", { name: "Remove" }));
+  await user.click(card.getByRole("button", { name: "Remove" }));
+  expect(card.getByRole("alert").textContent).toBe("disk full");
+  expect(card.getByText("Set up")).toBeTruthy();
+});

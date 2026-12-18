@@ -1,6 +1,16 @@
 import type { Host } from "./host.ts";
 
-/** Calls the bridge as JSON; a failed response throws its `message`. */
+/** A failed response, carrying its HTTP status. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+/** Calls the bridge as JSON; a failed response throws an `ApiError` with its `message`. */
 export async function call<T>(
   host: Host,
   path: string,
@@ -13,7 +23,7 @@ export async function call<T>(
   });
   if (!res.ok) {
     const err = (await res.json().catch(() => null)) as { message?: string } | null;
-    throw new Error(err?.message ?? `${res.status} ${res.statusText}`.trim());
+    throw new ApiError(err?.message ?? `${res.status} ${res.statusText}`.trim(), res.status);
   }
   return (res.status === 204 ? undefined : await res.json()) as T;
 }
