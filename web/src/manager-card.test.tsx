@@ -1,0 +1,233 @@
+import { act, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, test } from "vitest";
+import { fakeHost } from "./fake-host.ts";
+import { Page } from "./page.tsx";
+import type { components } from "./schema.gen.ts";
+
+type Manager = components["schemas"]["Manager"];
+type Probe = components["schemas"]["Probe"];
+
+const probe = (version: string): Probe => ({
+  version,
+  qualityProfiles: [
+    { id: 1, name: "Any" },
+    { id: 2, name: "HD-1080p" },
+  ],
+  rootFolders: [
+    { path: "/media/a", freeSpace: 1.2e12 },
+    { path: "/media/b", freeSpace: 340e9 },
+  ],
+});
+
+const radarr: Manager = {
+  kind: "radarr",
+  url: "http://radarr:7878",
+  qualityProfileId: 2,
+  rootFolder: "/media/b",
+  createdAt: "2026-01-01T00:00:00Z",
+  modifiedAt: "2026-01-01T00:00:00Z",
+};
+
+/** A bridge holding `managers`, whose PUT and DELETE change what GET /managers answers. */
+function bridge(managers: Manager[], routes: Parameters<typeof fakeHost>[0] = {}) {
+  const held = [...managers];
+  return fakeHost({
+    "GET /status": {
+      body: { version: "dev", registered: true, needsUpdate: false, requestsOff: false },
+    },
+    "GET /managers": () => ({ body: held }),
+    "POST /managers/radarr/probe": { body: probe("5.14.0") },
+    "POST /managers/sonarr/probe": { body: probe("4.0.9") },
+    "PUT /managers/radarr": (b) => {
+      held.splice(0, held.length, { ...radarr, ...(b as object) });
+      return { body: held[0] };
+    },
+    "PUT /managers/sonarr": (b) => {
+      held.push({ ...radarr, ...(b as object), kind: "sonarr" });
+      return { status: 201, body: held.at(-1) };
+    },
+    "DELETE /managers/radarr": () => (held.splice(0, held.length), { status: 204 }),
+    ...routes,
+  });
+}
+
+async function show(fake: ReturnType<typeof bridge>) {
+  await act(async () => {
+    render(<Page host={fake.host} />);
+  });
+  return {
+    radarr: within(screen.getByRole("region", { name: "Radarr — movies" })),
+    sonarr: within(screen.getByRole("region", { name: "Sonarr — shows" })),
+  };
+}
+
+const sent = (fake: ReturnType<typeof bridge>, method: string, path: string) =>
+  fake.calls.filter((c) => c.method === method && c.path === path);
+
+test("a set-up manager probes with its stored key and preselects its choices", async () => {
+  const fake = bridge([radarr]);
+  const { radarr: card } = await show(fake);
+  expect(sent(fake, "POST", "/managers/radarr/probe").map((c) => c.body)).toEqual([
+    { url: "http://radarr:7878" },
+  ]);
+  expect(card.getByText("Set up")).toBeTruthy();
+  expect(card.getByLabelText("URL")).toHaveProperty("value", "http://radarr:7878");
+  expect(card.getByLabelText("API key")).toHaveProperty(
+    "placeholder",
+    "Saved; enter a new key to replace it",
+  );
+  expect(card.getByLabelText("Quality profile")).toHaveProperty("value", "2");
+  expect(card.getByLabelText("Root folder")).toHaveProperty("value", "/media/b");
+  expect(card.getByRole("option", { name: "/media/a (1.2 TB free)" })).toBeTruthy();
+  expect(card.getByRole("option", { name: "/media/b (340 GB free)" })).toBeTruthy();
+  expect(card.getByText("Radarr 5.14.0 answered")).toBeTruthy();
+  expect(card.getByRole("button", { name: "Save" })).toHaveProperty("disabled", false);
+  expect(card.queryByText("Test the connection to load these")).toBeNull();
+});
+
+test("a manager not set up waits for a Test before offering choices", async () => {
+  const fake = bridge([radarr]);
+  const { sonarr: card } = await show(fake);
+  expect(sent(fake, "POST", "/managers/sonarr/probe")).toHaveLength(0);
+  expect(card.getByText("Not set up")).toBeTruthy();
+  expect(card.getByLabelText("API key")).toHaveProperty("placeholder", "API key");
+  expect(card.getByLabelText("Quality profile")).toHaveProperty("disabled", true);
+  expect(card.getByLabelText("Root folder")).toHaveProperty("disabled", true);
+  expect(card.getAllByText("Test the connection to load these")).toHaveLength(2);
+  expect(card.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
+  expect(card.queryByRole("button", { name: "Remove" })).toBeNull();
+
+  const user = userEvent.setup();
+  await user.type(card.getByLabelText("URL"), "http://sonarr:8989");
+  await user.type(card.getByLabelText("API key"), "k3y");
+  await user.click(card.getByRole("button", { name: "Test" }));
+
+  expect(sent(fake, "POST", "/managers/sonarr/probe").map((c) => c.body)).toEqual([
+    { url: "http://sonarr:8989", apiKey: "k3y" },
+  ]);
+  expect(card.getByText("Sonarr 4.0.9 answered")).toBeTruthy();
+  expect(card.getByLabelText("Quality profile")).toHaveProperty("disabled", false);
+  expect(card.getByLabelText("Quality profile")).toHaveProperty("value", "1");
+  expect(card.getByRole("option", { name: "HD-1080p" })).toBeTruthy();
+  expect(card.getByLabelText("Root folder")).toHaveProperty("value", "/media/a");
+  expect(card.queryByText("Test the connection to load these")).toBeNull();
+  expect(card.getByRole("button", { name: "Save" })).toHaveProperty("disabled", false);
+});
+
+test("Save leaves the key out when none was typed", async () => {
+  const fake = bridge([radarr]);
+  const { radarr: card } = await show(fake);
+  const user = userEvent.setup();
+  await user.selectOptions(card.getByLabelText("Quality profile"), "1");
+  await user.selectOptions(card.getByLabelText("Root folder"), "/media/a");
+  await user.click(card.getByRole("button", { name: "Save" }));
+  const [put] = sent(fake, "PUT", "/managers/radarr");
+  expect(put.body).toStrictEqual({
+    url: "http://radarr:7878",
+    qualityProfileId: 1,
+    rootFolder: "/media/a",
+  });
+});
+
+test("Save sends the key that was typed, then forgets it", async () => {
+  const fake = bridge([radarr]);
+  const { radarr: card } = await show(fake);
+  const user = userEvent.setup();
+  await user.type(card.getByLabelText("API key"), "new-key");
+  await user.click(card.getByRole("button", { name: "Save" }));
+  const [put] = sent(fake, "PUT", "/managers/radarr");
+  expect(put.body).toStrictEqual({
+    url: "http://radarr:7878",
+    apiKey: "new-key",
+    qualityProfileId: 2,
+    rootFolder: "/media/b",
+  });
+  expect(card.getByLabelText("API key")).toHaveProperty("value", "");
+});
+
+test("saving a new manager sets it up", async () => {
+  const fake = bridge([radarr]);
+  const { sonarr: card } = await show(fake);
+  const user = userEvent.setup();
+  await user.type(card.getByLabelText("URL"), "http://sonarr:8989");
+  await user.type(card.getByLabelText("API key"), "k3y");
+  await user.click(card.getByRole("button", { name: "Test" }));
+  await user.click(card.getByRole("button", { name: "Save" }));
+  expect(sent(fake, "PUT", "/managers/sonarr")[0].body).toStrictEqual({
+    url: "http://sonarr:8989",
+    apiKey: "k3y",
+    qualityProfileId: 1,
+    rootFolder: "/media/a",
+  });
+  expect(card.getByText("Set up")).toBeTruthy();
+  expect(card.getByRole("button", { name: "Remove" })).toBeTruthy();
+});
+
+test("a failed Test shows the server's message and keeps the choices closed", async () => {
+  const fake = bridge([radarr], {
+    "POST /managers/sonarr/probe": {
+      status: 502,
+      body: {
+        code: "manager_unreachable",
+        message: "Sonarr did not answer at http://sonarr:8989: connection refused",
+      },
+    },
+  });
+  const { sonarr: card } = await show(fake);
+  const user = userEvent.setup();
+  await user.type(card.getByLabelText("URL"), "http://sonarr:8989");
+  await user.type(card.getByLabelText("API key"), "k3y");
+  await user.click(card.getByRole("button", { name: "Test" }));
+  expect(card.getByRole("alert").textContent).toBe(
+    "Sonarr did not answer at http://sonarr:8989: connection refused",
+  );
+  expect(card.getByLabelText("URL").getAttribute("aria-invalid")).toBe("true");
+  expect(card.getByLabelText("Quality profile")).toHaveProperty("disabled", true);
+  expect(card.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
+  expect(card.queryByText(/answered/)).toBeNull();
+});
+
+test("a refused Save shows the server's message", async () => {
+  const fake = bridge([radarr], {
+    "PUT /managers/radarr": {
+      status: 400,
+      body: { code: "bad_request", message: "url must be http or https" },
+    },
+  });
+  const { radarr: card } = await show(fake);
+  await userEvent.setup().click(card.getByRole("button", { name: "Save" }));
+  expect(card.getByRole("alert").textContent).toBe("url must be http or https");
+});
+
+test("Remove asks first, and only then deletes", async () => {
+  const fake = bridge([radarr]);
+  const { radarr: card } = await show(fake);
+  const user = userEvent.setup();
+  await user.click(card.getByRole("button", { name: "Remove" }));
+  expect(
+    card.getByText("Remove Radarr? Requests for movies will fail until it is set up again."),
+  ).toBeTruthy();
+  expect(sent(fake, "DELETE", "/managers/radarr")).toHaveLength(0);
+
+  await user.click(card.getByRole("button", { name: "Cancel" }));
+  expect(card.queryByText(/Remove Radarr\?/)).toBeNull();
+  expect(sent(fake, "DELETE", "/managers/radarr")).toHaveLength(0);
+
+  await user.click(card.getByRole("button", { name: "Remove" }));
+  await user.click(card.getByRole("button", { name: "Remove" }));
+  expect(sent(fake, "DELETE", "/managers/radarr")).toHaveLength(1);
+  expect(card.getByText("Not set up")).toBeTruthy();
+  expect(card.queryByRole("button", { name: "Remove" })).toBeNull();
+  expect(card.getByLabelText("URL")).toHaveProperty("value", "");
+  expect(card.getByLabelText("Quality profile")).toHaveProperty("disabled", true);
+});
+
+test("Remove names the manager's kind", async () => {
+  const fake = bridge([{ ...radarr, kind: "sonarr" }]);
+  const { sonarr: card } = await show(fake);
+  await userEvent.setup().click(card.getByRole("button", { name: "Remove" }));
+  expect(
+    card.getByText("Remove Sonarr? Requests for shows will fail until it is set up again."),
+  ).toBeTruthy();
+});
