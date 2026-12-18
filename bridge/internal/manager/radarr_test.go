@@ -148,7 +148,10 @@ func TestErrors(t *testing.T) {
 		{"message", reply{404, `{"message":"NotFound"}`}, &manager.Refused{Status: 404, Message: "NotFound"}},
 		{"validation", reply{400, `[{"propertyName":"Path","errorMessage":"Path is already configured"},{"propertyName":"RootFolderPath","errorMessage":"Root folder does not exist"}]`},
 			&manager.Refused{Status: 400, Message: "Path is already configured; Root folder does not exist"}},
-		{"bare", reply{401, ``}, &manager.Refused{Status: 401, Message: "Unauthorized"}},
+		{"bare", reply{422, ``}, &manager.Refused{Status: 422, Message: "Unprocessable Entity"}},
+		// A refused key fails every call; retrying keeps requests approved until it is fixed.
+		{"bad key", reply{401, ``}, nil},
+		{"forbidden", reply{403, ``}, nil},
 		{"unavailable", reply{503, `{"message":"busy"}`}, nil},
 	}
 	for _, kind := range []string{"radarr", "sonarr"} {

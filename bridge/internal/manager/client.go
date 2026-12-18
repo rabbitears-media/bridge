@@ -20,7 +20,9 @@ type client struct {
 }
 
 // do sends in as JSON when it is not nil and decodes a 2xx answer into out when it is not nil.
-// A 4xx answer is a *Refused; anything else that fails is a plain error naming the manager.
+// A 4xx answer is a *Refused, except 401 and 403: a refused API key fails every call, so it
+// stays a plain error, retried until the key is fixed. Anything else that fails is a plain
+// error naming the manager.
 func (c *client) do(ctx context.Context, method, path string, q url.Values, in, out any) error {
 	u := strings.TrimRight(c.c.URL, "/") + path
 	if len(q) > 0 {
@@ -53,6 +55,8 @@ func (c *client) do(ctx context.Context, method, path string, q url.Values, in, 
 		return fmt.Errorf("%s: %s %s: %w", c.name, method, path, err)
 	}
 	switch {
+	case res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden:
+		return fmt.Errorf("%s: the API key was refused (%s)", c.name, res.Status)
 	case res.StatusCode >= 400 && res.StatusCode < 500:
 		return &Refused{Status: res.StatusCode, Message: refusal(res.StatusCode, b)}
 	case res.StatusCode < 200 || res.StatusCode > 299:
