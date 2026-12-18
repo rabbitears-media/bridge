@@ -70,10 +70,10 @@ clean: ## Remove build products
 	@for s in $(STACKS); do $(MAKE) --no-print-directory -C $$s clean || exit $$?; done
 
 # The server release whose API the bridge's client is written against.
-spec: ## Pin the server's OpenAPI spec of release VERSION into bridge/rabbitears/openapi.yaml
+spec: ## Pin the server's OpenAPI spec of release VERSION into bridge/internal/rabbitears/openapi.yaml
 	@test -n "$(VERSION)" || { echo "usage: make spec VERSION=<server version>" >&2; exit 1; }
-	mkdir -p bridge/rabbitears
-	curl -fsSL -o bridge/rabbitears/openapi.yaml \
+	mkdir -p bridge/internal/rabbitears
+	curl -fsSL -o bridge/internal/rabbitears/openapi.yaml \
 		https://raw.githubusercontent.com/rabbitears-media/server/v$(VERSION)/server/api/openapi.yaml
 
 release: ## Tag origin/main v<version> once CI is green there, and push the tag

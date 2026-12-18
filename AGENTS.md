@@ -20,5 +20,5 @@
 - Versions are `1.0.N`, `N` being the commit count of the tagged commit;
   `scripts/cut-release.sh` holds `MAJOR_MINOR`. `api/openapi.yaml` has its own
   SemVer in `info.version`: major for breaks, minor for adds, patch for fixes.
-- `bridge/rabbitears/openapi.yaml` pins the server API the client is written
+- `bridge/internal/rabbitears/openapi.yaml` pins the server API the client is written
   against; `make spec VERSION=<server version>` refreshes it.
