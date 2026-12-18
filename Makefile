@@ -3,7 +3,7 @@
 STACKS := bridge web
 
 .DEFAULT_GOAL := help
-.PHONY: help deps generate build run test test-unit style lint format clean release spec
+.PHONY: help deps generate build run test test-unit test-e2e style lint format clean release spec
 
 help: ## Print this target list
 	@grep -hE '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) \
@@ -51,6 +51,11 @@ test: ## Every gate CI enforces; every group runs even when one fails
 test-unit: ## Unit suites in every stack
 	@for s in $(STACKS); do $(MAKE) --no-print-directory -C $$s test-unit || exit $$?; done
 	scripts/release-notes-test.sh
+
+# Not part of `make test` or CI: it builds a server from the checkout SERVER
+# names and runs the bridge against it.
+test-e2e: ## End-to-end test against a server checkout: make test-e2e SERVER=<path>
+	cd bridge && SERVER="$(abspath $(SERVER))" go test -tags e2e -count=1 -timeout 10m -v ./e2e
 
 style: ## Formatter checks in every stack
 	@for s in $(STACKS); do $(MAKE) --no-print-directory -C $$s style || exit $$?; done

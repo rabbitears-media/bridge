@@ -36,6 +36,8 @@ bridge makes a new code.
   binary.
 - `make deps` installs the rest.
 - `make test` runs every gate CI enforces.
+- `make test-e2e SERVER=<server checkout>` runs the bridge against a server
+  built from that checkout; `make test` and CI leave it out.
 - `make release` tags a version once CI is green; the tag publishes the
   release.
 
