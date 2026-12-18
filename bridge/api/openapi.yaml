@@ -1,0 +1,295 @@
+openapi: 3.0.3
+info:
+  title: Rabbit Ears Bridge API
+  version: 1.0.0
+  description: |
+    Admin API of the Rabbit Ears Bridge, which sends approved media requests
+    to Radarr and Sonarr. The Rabbit Ears server forwards its admin's calls
+    here, so every operation answers 401 to a caller that is not the server.
+    Every error response carries the Error schema.
+servers:
+  - url: /api
+paths:
+  /status:
+    get:
+      operationId: getStatus
+      summary: The bridge's registration and sync state
+      responses:
+        '200':
+          description: The state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /managers:
+    get:
+      operationId: listManagers
+      summary: The media managers that are set up, ordered by kind
+      responses:
+        '200':
+          description: The managers.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Manager'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /managers/{kind}:
+    parameters:
+      - $ref: '#/components/parameters/Kind'
+    get:
+      operationId: getManager
+      summary: One media manager
+      responses:
+        '200':
+          description: The manager.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Manager'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+    put:
+      operationId: putManager
+      summary: Set up a media manager, or replace its settings
+      description: |
+        `apiKey` is required when no key is stored for the kind. `url` must be
+        http or https. The bridge syncs again after a save.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManagerInput'
+      responses:
+        '200':
+          description: The manager was replaced.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Manager'
+        '201':
+          description: The manager was set up.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Manager'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/Internal'
+    delete:
+      operationId: deleteManager
+      summary: Remove a media manager
+      responses:
+        '204':
+          description: The manager was removed.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /managers/{kind}/probe:
+    parameters:
+      - $ref: '#/components/parameters/Kind'
+    post:
+      operationId: probeManager
+      summary: Ask a media manager for its version, quality profiles and root folders
+      description: |
+        `apiKey` omitted probes with the stored key; with none stored the
+        answer is 400. A manager that cannot be reached, or that answers 5xx,
+        is 502 `manager_unreachable`; one that answers 4xx is 502
+        `manager_refused` with its message.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProbeInput'
+      responses:
+        '200':
+          description: What the manager offers.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Probe'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/Internal'
+        '502':
+          description: The manager could not be reached or refused the probe.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+components:
+  parameters:
+    Kind:
+      name: kind
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/ManagerKind'
+  responses:
+    BadRequest:
+      description: The request is malformed or incomplete.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: The caller is not the registered Rabbit Ears server.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: No such manager.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Internal:
+      description: The bridge failed.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    ManagerKind:
+      type: string
+      enum: [radarr, sonarr]
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum:
+            - bad_request
+            - not_found
+            - unauthorized
+            - manager_unreachable
+            - manager_refused
+            - internal
+        message:
+          type: string
+    Status:
+      type: object
+      required: [version, registered, needsUpdate, requestsOff]
+      properties:
+        version:
+          type: string
+          description: The bridge's build version.
+        registered:
+          type: boolean
+        serverUrl:
+          type: string
+          description: The Rabbit Ears server the bridge is registered with.
+        lastSyncAt:
+          type: string
+          format: date-time
+        lastError:
+          type: string
+        needsUpdate:
+          type: boolean
+          description: The server has not approved an operation the bridge needs.
+        requestsOff:
+          type: boolean
+          description: Requests are turned off on the server.
+    Manager:
+      type: object
+      description: A media manager's settings. The API key is never returned.
+      required: [kind, url, qualityProfileId, rootFolder, createdAt, modifiedAt]
+      properties:
+        kind:
+          $ref: '#/components/schemas/ManagerKind'
+        url:
+          type: string
+        qualityProfileId:
+          type: integer
+        rootFolder:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        modifiedAt:
+          type: string
+          format: date-time
+        createdBy:
+          type: string
+          description: The server account that set the manager up.
+        modifiedBy:
+          type: string
+          description: The server account that last changed it.
+    ManagerInput:
+      type: object
+      required: [url, qualityProfileId, rootFolder]
+      properties:
+        url:
+          type: string
+        apiKey:
+          type: string
+          description: Required when none is stored; omitted keeps the stored key.
+        qualityProfileId:
+          type: integer
+        rootFolder:
+          type: string
+    ProbeInput:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+        apiKey:
+          type: string
+          description: Omitted probes with the stored key.
+    Probe:
+      type: object
+      required: [version, qualityProfiles, rootFolders]
+      properties:
+        version:
+          type: string
+        qualityProfiles:
+          type: array
+          items:
+            $ref: '#/components/schemas/QualityProfile'
+        rootFolders:
+          type: array
+          items:
+            $ref: '#/components/schemas/RootFolder'
+    QualityProfile:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+    RootFolder:
+      type: object
+      required: [path, freeSpace]
+      properties:
+        path:
+          type: string
+        freeSpace:
+          type: integer
+          format: int64
