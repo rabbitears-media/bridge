@@ -20,4 +20,8 @@ git rm -q changelog-macos.json; echo '[{"date":"2026-01-03","changes":["d"]}]' >
 git commit -qam 4; git tag v1.0.4
 out="$("$script" v1.0.4)"
 [ "$out" = $'- d\n\nSince v1.0.3.' ] || fail "single file: $out"
+echo '[{"date":"2026-01-05","changes":["d"]},{"date":"2026-01-03","changes":["d"]}]' > changelog-ios.json
+git commit -qam 5; git tag v1.0.5
+out="$("$script" v1.0.5)"
+[ "$out" = $'- d\n\nSince v1.0.4.' ] || fail "repeated line: $out"
 echo ok

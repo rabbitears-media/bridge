@@ -21,7 +21,8 @@ for f in "${files[@]}"; do
     old='[]'
     if [ -n "$prev" ]; then old="$(git show "$prev:$f" 2>/dev/null || echo '[]')"; fi
     lines="$(git show "$tag:$f" | jq -r --argjson old "$old" \
-        '[.[].changes[]] - [$old[].changes[]] | .[] | "- " + .')"
+        'def pairs: [.[] | .date as $d | .changes[] | [$d, .]];
+         pairs - ($old | pairs) | .[] | "- " + .[1]')"
     [ -n "$lines" ] || continue
     if [ "${#files[@]}" -gt 1 ]; then
         p="${f#changelog-}"
