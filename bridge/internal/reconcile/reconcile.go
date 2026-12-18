@@ -186,9 +186,11 @@ func (p *pass) run(ctx context.Context) error {
 }
 
 func (p *pass) send(ctx context.Context, req rabbitears.Request) error {
-	kind := managerKinds[req.Kind]
+	kind, known := managerKinds[req.Kind]
 	m, ok := p.managers[kind]
 	switch {
+	case !known: // a kind newer than this bridge: leave it for a bridge that knows it
+		return nil
 	case !ok:
 		return p.fail(ctx, req, managerNames[kind]+" is not set up in the bridge")
 	case kind == "sonarr" && req.TVDBID == nil:

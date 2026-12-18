@@ -534,3 +534,13 @@ func TestOnceRunsOnePassAtATime(t *testing.T) {
 		t.Fatalf("overlap %v, %d passes", h.re.overlap.Load(), h.re.passes.Load())
 	}
 }
+
+func TestLeavesUnknownKinds(t *testing.T) {
+	h := newHarness(t, true, "radarr", "sonarr")
+	h.re.set("approved", `[{"id":"r1","kind":"album","tmdbId":1,"title":"A"}]`)
+	if err := h.r.Once(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	h.wantPatches(t)
+	h.wantSynced(t, now, "")
+}
