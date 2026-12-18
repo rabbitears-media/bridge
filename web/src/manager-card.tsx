@@ -126,6 +126,7 @@ export function ManagerCard({
 
   const remove = () =>
     run(async () => {
+      edited();
       await call<void>(host, `/managers/${kind}`, { method: "DELETE" });
       setAsking(false);
       setUrl("");

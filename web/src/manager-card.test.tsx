@@ -366,3 +366,25 @@ test("a stored choice the manager no longer has is not replaced; Save waits for 
     rootFolder: "/media/a",
   });
 });
+
+test("Remove cancels an on-load probe still in flight", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const fake = bridge([radarr]);
+  const fetch = fake.host.fetch;
+  fake.host.fetch = async (path, init) => {
+    const res = await fetch(path, init);
+    if (init?.method === "POST" && path === "/managers/radarr/probe") await gate;
+    return res;
+  };
+  const { radarr: card } = await show(fake);
+  const user = userEvent.setup();
+  await user.click(card.getByRole("button", { name: "Remove" }));
+  await user.click(card.getByRole("button", { name: "Remove" }));
+  expect(card.getByText("Not set up")).toBeTruthy();
+  await act(async () => release());
+  expect(card.queryByText(/answered/)).toBeNull();
+  expect(card.getByLabelText("Quality profile")).toHaveProperty("disabled", true);
+  expect(card.getByLabelText("Quality profile")).toHaveProperty("value", "");
+  expect(card.getByRole("button", { name: "Save" })).toHaveProperty("disabled", true);
+});
