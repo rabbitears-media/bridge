@@ -49,7 +49,7 @@ export function Page({ host }: { host: Host }) {
   return (
     <>
       <div className="head">
-        <h1>Media managers</h1>
+        <h1>Bridge</h1>
         <span className="sub">Radarr and Sonarr, used for requests</span>
       </div>
       {statusError ? <ErrorLine message={statusError} /> : null}

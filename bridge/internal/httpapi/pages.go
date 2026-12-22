@@ -71,6 +71,6 @@ func (s *server) manifest(w http.ResponseWriter, _ *http.Request) {
 		Events:     []string{"request"},
 	}
 	m.Admin.Entry = "admin.js"
-	m.Admin.Nav = []manifestNav{{Title: "Media managers", Path: "managers"}}
+	m.Admin.Nav = []manifestNav{{Title: "Bridge", Path: "managers"}}
 	writeJSON(w, http.StatusOK, m)
 }

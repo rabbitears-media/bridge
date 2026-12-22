@@ -151,7 +151,7 @@ func TestManifest(t *testing.T) {
 	  "description": "Sends approved requests to Radarr and Sonarr.",
 	  "register": "/register", "webhook": "/webhook",
 	  "operations": ["listRequests", "getRequest", "updateRequest"], "events": ["request"],
-	  "admin": {"entry": "admin.js", "nav": [{"title": "Media managers", "path": "managers"}]}}`
+	  "admin": {"entry": "admin.js", "nav": [{"title": "Bridge", "path": "managers"}]}}`
 	var got, exp any
 	decode(t, w, &got)
 	if err := json.Unmarshal([]byte(want), &exp); err != nil {

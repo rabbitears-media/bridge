@@ -14,7 +14,7 @@ server's API.
   the reason.
 - When the manager has imported the file (every wanted season, for a show),
   the bridge sets the request's `importedAt`.
-- A Media managers page in the Rabbit Ears admin sets up each manager: URL,
+- A Bridge page in the Rabbit Ears admin sets up each manager: URL,
   API key, quality profile and root folder.
 
 ------------------------------------------------------------------------
