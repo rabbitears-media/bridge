@@ -13,6 +13,8 @@
     "format": "prettier --write .",
     "generate": "openapi-typescript ../bridge/api/openapi.yaml -o src/schema.gen.ts",
     "drift": "openapi-typescript ../bridge/api/openapi.yaml 2>/dev/null | cmp -s - src/schema.gen.ts || { echo 'src/schema.gen.ts is stale; run make generate' >&2; exit 1; }",
+    "icons": "node scripts/lucide-icons.ts",
+    "icons-check": "node scripts/lucide-icons-check.ts",
     "unit": "vitest run"
   },
   "dependencies": {
@@ -31,6 +33,7 @@
     "eslint": "^10.14.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "jsdom": "^31.0.0",
+    "lucide-static": "1.95.0",
     "openapi-typescript": "7.13.0",
     "prettier": "^3.10.1",
     "typescript": "^6.0.3",

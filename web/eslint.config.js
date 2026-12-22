@@ -3,7 +3,16 @@ import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist", "build", "node_modules", "test-results", "src/schema.gen.ts"] },
+  {
+    ignores: [
+      "dist",
+      "build",
+      "node_modules",
+      "test-results",
+      "src/schema.gen.ts",
+      "src/lucide-icons.gen.ts",
+    ],
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

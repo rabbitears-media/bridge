@@ -3,4 +3,5 @@ build
 node_modules
 package-lock.json
 src/schema.gen.ts
+src/lucide-icons.gen.ts
 test-results/
