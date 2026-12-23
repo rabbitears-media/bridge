@@ -55,6 +55,13 @@ type manifestDoc struct {
 		Entry string        `json:"entry"`
 		Nav   []manifestNav `json:"nav"`
 	} `json:"admin"`
+	Credits []manifestCredit `json:"credits"`
+}
+
+type manifestCredit struct {
+	Name    string `json:"name"`
+	URL     string `json:"url"`
+	License string `json:"license"`
 }
 
 type manifestNav struct {
@@ -69,6 +76,10 @@ func (s *server) manifest(w http.ResponseWriter, _ *http.Request) {
 		Register:    "/register", Webhook: "/webhook",
 		Operations: []string{"listRequests", "getRequest", "updateRequest"},
 		Events:     []string{"request"},
+		Credits: []manifestCredit{
+			{Name: "Radarr", URL: "https://radarr.video", License: "GPL-3.0-only"},
+			{Name: "Sonarr", URL: "https://sonarr.tv", License: "GPL-3.0-only"},
+		},
 	}
 	m.Admin.Entry = "admin.js"
 	m.Admin.Nav = []manifestNav{{Title: "Bridge", Path: "managers"}}

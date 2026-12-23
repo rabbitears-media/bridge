@@ -10,11 +10,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rabbitears-media/bridge/bridge/internal/db"
 	"github.com/rabbitears-media/bridge/bridge/internal/db/dbtest"
@@ -151,7 +154,9 @@ func TestManifest(t *testing.T) {
 	  "description": "Sends approved requests to Radarr and Sonarr.",
 	  "register": "/register", "webhook": "/webhook",
 	  "operations": ["listRequests", "getRequest", "updateRequest"], "events": ["request"],
-	  "admin": {"entry": "admin.js", "nav": [{"title": "Bridge", "path": "managers"}]}}`
+	  "admin": {"entry": "admin.js", "nav": [{"title": "Bridge", "path": "managers"}]},
+	  "credits": [{"name": "Radarr", "url": "https://radarr.video", "license": "GPL-3.0-only"},
+	    {"name": "Sonarr", "url": "https://sonarr.tv", "license": "GPL-3.0-only"}]}`
 	var got, exp any
 	decode(t, w, &got)
 	if err := json.Unmarshal([]byte(want), &exp); err != nil {
@@ -159,6 +164,37 @@ func TestManifest(t *testing.T) {
 	}
 	if !jsonEqual(got, exp) {
 		t.Errorf("manifest %s", w.Body.String())
+	}
+}
+
+// The server rejects a manifest whose credits break its rules (at most 50;
+// name 1-100 characters; http(s) URL up to 500; one SPDX license id; notice
+// up to 500) with 400 bad_manifest.
+func TestManifestCredits(t *testing.T) {
+	f := newFixture(t)
+	w := f.do("GET", "/manifest.json", "", nil)
+	var m struct {
+		Credits []struct{ Name, URL, License, Notice string }
+	}
+	decode(t, w, &m)
+	if len(m.Credits) != 2 || m.Credits[0].Name != "Radarr" || m.Credits[1].Name != "Sonarr" {
+		t.Fatalf("credits %+v", m.Credits)
+	}
+	license := regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+-]{0,63}$`)
+	for _, c := range m.Credits {
+		u, err := url.Parse(c.URL)
+		if n := utf8.RuneCountInString(c.Name); n < 1 || n > 100 {
+			t.Errorf("%s: name length %d", c.Name, n)
+		}
+		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || len(c.URL) > 500 {
+			t.Errorf("%s: url %q", c.Name, c.URL)
+		}
+		if !license.MatchString(c.License) {
+			t.Errorf("%s: license %q", c.Name, c.License)
+		}
+		if utf8.RuneCountInString(c.Notice) > 500 {
+			t.Errorf("%s: notice too long", c.Name)
+		}
 	}
 }
 
