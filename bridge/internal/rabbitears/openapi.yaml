@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Rabbit Ears API
-  version: 0.56.0
+  version: 0.58.0
   description: |
     REST API of the Rabbit Ears media server. This document's version is the
     server's. A breaking change takes a new path; additive changes bump the
@@ -104,14 +104,39 @@ paths:
     get:
       operationId: getAttribution
       tags: [system]
+      deprecated: true
+      x-deprecated-reason: Use getCredits.
       security: []
-      summary: Credit text metadata providers require on an About screen.
+      summary: The notice TMDB's terms require clients to show.
+      description: >-
+        Answers as before: TMDB, the notice and its address. getCredits
+        carries the same notice with every other source's.
       responses:
         "200":
           description: Attribution notice.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Attribution" }
+
+  /credits:
+    get:
+      operationId: getCredits
+      tags: [system]
+      summary: The third-party data sources and tools the server uses, and what its extensions credit.
+      description: >-
+        For a credits screen. `sources` are the services and programs the
+        server itself calls or runs, ordered by name ignoring case, each with
+        the notice to show verbatim; Gravatar is listed only while the
+        gravatar setting is on. `extensions` lists each registered extension
+        that credits anything, ordered by name, with its credits in the order
+        its manifest gives them.
+      responses:
+        "200":
+          description: The credits.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Credits" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
 
   /setup:
     post:
@@ -1292,15 +1317,15 @@ paths:
     put:
       operationId: setProfilePreferences
       tags: [profiles]
-      summary: Sets a profile's color, autoplay, skip amounts, Home rows and languages, and the active adult's own hideKidsContent.
+      summary: Sets a profile's color, autoplay, skip amounts, Home rows and languages, and the active adult's own hideKidsContent and useGravatar.
       description: >-
         The active adult sets their own color, autoplay, skip amounts, Home
-        rows, languages and hideKidsContent, and the color, autoplay, skip
-        amounts, Home rows and languages of any kid of the household. An
-        active kid sets their own autoplay, skip amounts, Home rows and
-        languages only. Another adult's profile, a kid's
-        hideKidsContent, and anything else while a kid is active answer
-        403.
+        rows, languages, hideKidsContent and useGravatar, and the color,
+        autoplay, skip amounts, Home rows and languages of any kid of the
+        household. An active kid sets their own color, autoplay, skip
+        amounts, Home rows and languages only. Another adult's profile, a
+        kid's hideKidsContent or useGravatar, and anything else while a kid
+        is active answer 403.
       x-replayable: true
       requestBody:
         required: true
@@ -2890,18 +2915,20 @@ paths:
           collection whose progress is resuming carries it, the latest
           active of several (listPlaylistProgress).
         - next_up: of the shows the profile has played (ShowProgress
-          lastPlayedAt), the episode ShowProgress.nextEpisodeId names, and
+          lastPlayedAt), the episode ShowProgress.nextEpisodeId names,
+          watched or not, and
           of the playlists and collections with progress at status next,
           the current item, a video of a YouTube playlist as video, with its
           container; most recent activity first
           (a show's lastPlayedAt, a container's as listPlaylistProgress
           has it), then shows by Item.sortTitle. A show's episode every
-          file of which is missing gives way to the first unwatched
-          episode after it in play order that has a file on disk, as
-          getUpNext skips; a show with none is left out. A show whose next
-          episode is in progress is left out, since continue_watching
-          holds it. Specials (season 0) are in play order, last. An item
-          in continue_watching or earlier in next_up is left out; where a
+          file of which is missing gives way to the next episode after it
+          in play order that has a file on disk, as getUpNext skips, but
+          not to a special after the show's other episodes; a show with
+          none is left out. A show whose next episode is in progress is
+          left out, since continue_watching holds it. Specials (season 0)
+          are in play order, last, and count only in a show with no
+          others. An item in continue_watching or earlier in next_up is left out; where a
           show and a container would show the same item, the container's
           entry takes the show's place. At most 12.
         - on_now: the stations listStations lists with something on air,
@@ -8358,6 +8385,50 @@ components:
         text: { type: string, description: The notice to show verbatim. }
         url: { type: string, description: Where the provider lives. }
 
+    Credits:
+      type: object
+      required: [sources, extensions]
+      properties:
+        sources:
+          type: array
+          items: { $ref: "#/components/schemas/CreditSource" }
+        extensions:
+          type: array
+          items: { $ref: "#/components/schemas/ExtensionCredits" }
+
+    CreditSource:
+      type: object
+      required: [name, url, notice]
+      properties:
+        name: { type: string, example: TMDB }
+        url: { type: string, description: Where the source lives. }
+        notice: { type: string, description: The text to show verbatim. }
+
+    ExtensionCredits:
+      type: object
+      required: [id, name, credits]
+      properties:
+        id:
+          $ref: "#/components/schemas/Id"
+          description: The extension's id, as listExtensions gives it.
+        name: { type: string }
+        credits:
+          type: array
+          items: { $ref: "#/components/schemas/ExtensionCredit" }
+
+    ExtensionCredit:
+      type: object
+      description: A third-party work an extension uses, as its manifest credits it.
+      required: [name, url, license]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        url: { type: string, maxLength: 500, description: An http or https address. }
+        license:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9.+-]{0,63}$'
+          description: The work's SPDX license identifier, such as MIT.
+        notice: { type: string, maxLength: 500, description: Text to show with the credit; absent when none. }
+
     Platform:
       type: string
       enum: [web, macos, ios, tvos, roku, android]
@@ -8503,7 +8574,7 @@ components:
 
     Me:
       type: object
-      required: [device, account, activeProfileId, profiles, requests]
+      required: [device, account, activeProfileId, profiles, requests, gravatar]
       properties:
         device: { $ref: "#/components/schemas/Device" }
         account: { $ref: "#/components/schemas/Account" }
@@ -8528,6 +8599,11 @@ components:
           description: >-
             Requests are on and the active profile is an adult. Clients show
             Discover only while it is true.
+        gravatar:
+          type: boolean
+          description: >-
+            The server's gravatar setting is on. Clients show the "use
+            Gravatar" switch (Account.useGravatar) only while it is true.
 
     ServerKey:
       type: object
@@ -8654,7 +8730,16 @@ components:
             listAccounts, by getAccountAvatar. Present on getMe,
             listProfiles, getProfile, listFriends and listAccounts only, for
             an adult whose email has a Gravatar while the gravatar setting is
-            on; absent for kids. Clients never contact gravatar.com.
+            on and useGravatar is true; absent for kids, and when it is
+            absent a client shows the profile's monogram. Clients never
+            contact gravatar.com.
+        useGravatar:
+          type: boolean
+          description: >-
+            Adults only, always present on them: whether this adult shows
+            their Gravatar picture while the gravatar setting (Me.gravatar)
+            is on; true for every existing and new adult. Set with
+            setProfilePreferences, or by an admin with replaceAccount.
         hideKidsContent:
           type: boolean
           description: >-
@@ -8741,6 +8826,9 @@ components:
         hideKidsContent:
           type: boolean
           description: The active adult's own only; on any other profile it answers 403.
+        useGravatar:
+          type: boolean
+          description: Sets Account.useGravatar. The active adult's own only; on any other profile it answers 403.
         autoplay:
           type: boolean
           description: The active profile's own, or an adult's for a kid of the household.
@@ -8833,6 +8921,9 @@ components:
         email: { type: string, format: email, description: Required for adults. }
         name: { type: string, minLength: 1, maxLength: 100, x-trim: true }
         isAdmin: { type: boolean, default: false }
+        useGravatar:
+          type: boolean
+          description: Adults only; a kid's answers 400. Absent keeps the stored value, and a new adult has it true.
         birthday: { type: string, format: date, description: Absent keeps the stored birthday. }
         filterMode: { $ref: "#/components/schemas/FilterMode", description: Absent keeps the stored mode; ratings for a new account. }
         movieCeiling:
@@ -9498,6 +9589,14 @@ components:
           type: array
           items: { $ref: "#/components/schemas/EventKind" }
           description: The kinds of event its webhook receives.
+        credits:
+          type: array
+          maxItems: 50
+          description: >-
+            The third-party works it uses, which getCredits lists under it.
+            An entry that breaks a rule is a bad_manifest naming it, such as
+            `credits[0].license`.
+          items: { $ref: "#/components/schemas/ExtensionCredit" }
         admin:
           type: object
           description: Its page in the admin app.
@@ -9933,7 +10032,7 @@ components:
         What an item shows under the metadata settings, each field from the
         local or remote data they pick. provider, providerId and a matched
         status are present only while remote data is in use; releaseDate is
-        absent when the files give only a year.
+        absent when the data gives only a year or a month.
       required: [status]
       properties:
         provider: { type: string, enum: [tmdb], default: tmdb }
@@ -10571,15 +10670,16 @@ components:
         nextEpisodeId:
           $ref: "#/components/schemas/Id"
           description: >-
-            The episode in progress, the latest played of several. Else the
-            first unwatched episode after the latest played watched one, or
-            none and this is absent. With no episode watched or in progress,
-            the first episode. putWatchState and putWatchStates count as
-            playing: marking an episode watched moves this to the first
-            unwatched one after it, unless another is in progress, and
-            marking one unwatched makes it this when it is the first
-            unwatched one after the latest played watched one and none is
-            in progress.
+            Of the show's episodes in play order, its specials (season 0)
+            only when it has no others: the episode in progress, the latest
+            played of several. Else the episode right after the latest
+            played watched one, watched or not. Else, with none watched or
+            the latest played watched one the last, the first unwatched
+            episode, or none and this is absent. putWatchState and
+            putWatchStates count as playing: marking an episode watched
+            moves this to the one after it, unless another is in progress,
+            and marking one unwatched makes it this when it is right after
+            the latest played watched one and none is in progress.
 
     UpNext:
       type: object
@@ -11798,10 +11898,11 @@ components:
       type: string
       description: |
         title is A to Z; artist and album group by artist or album and keep
-        disc and track order within an album; added is newest first;
-        popular is most played across the server's profiles first.
+        disc and track order within an album; released groups by album too,
+        oldest album year first and undated albums last; added is newest
+        first; popular is most played across the server's profiles first.
         Without albumId the default is title.
-      enum: [title, artist, album, added, popular]
+      enum: [title, artist, album, released, added, popular]
 
     SearchResult:
       type: object
@@ -13034,6 +13135,14 @@ components:
         name: { type: string }
         requestedAt: { type: string, format: date-time }
 
+    TitleCollection:
+      type: object
+      description: A TMDB franchise collection of movies.
+      required: [id, name]
+      properties:
+        id: { type: integer, format: int64, description: TMDB's. }
+        name: { type: string }
+
     MediaRequest:
       type: object
       required: [id, kind, tmdbId, title, status, seasons, mine, createdAt, modifiedAt]
@@ -13049,6 +13158,9 @@ components:
         reason: { type: string, maxLength: 500, description: Only with `declined` and `failed`. }
         externalRef: { type: string, maxLength: 200, description: Whatever the updater stored. }
         importedAt: { type: string, format: date-time }
+        collection:
+          $ref: "#/components/schemas/TitleCollection"
+          description: "The movie's franchise collection, TMDB's when the request was made; absent for a show, a movie in none, and a request made before requests kept it until someone asks for its movie again."
         seasons:
           type: array
           description: A show's requested seasons, by number; empty for a movie.
@@ -13124,6 +13236,21 @@ components:
         available: { type: boolean, description: The library has an episode of the season. }
         requested: { type: boolean, description: The title's request holds the season. }
 
+    DiscoverCollection:
+      allOf:
+        - $ref: "#/components/schemas/TitleCollection"
+        - type: object
+          required: [parts]
+          properties:
+            parts:
+              type: array
+              description: >-
+                The collection's movies, the movie itself among them, by
+                release date, undated ones last. Each has its library item
+                and request as a title anywhere else does; TMDB gives no
+                runtime here.
+              items: { $ref: "#/components/schemas/DiscoverTitle" }
+
     DiscoverDetails:
       allOf:
         - $ref: "#/components/schemas/DiscoverTitle"
@@ -13138,6 +13265,9 @@ components:
               type: array
               description: A show's, by number, specials left out; empty for a movie.
               items: { $ref: "#/components/schemas/DiscoverSeason" }
+            collection:
+              $ref: "#/components/schemas/DiscoverCollection"
+              description: A movie's franchise collection; absent for a show, a movie in none, or when TMDB cannot list the collection's movies.
 
     MediaRequestList:
       type: object
