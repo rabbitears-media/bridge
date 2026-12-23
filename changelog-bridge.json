@@ -1,5 +1,11 @@
 [
   {
+    "date": "2026-12-23",
+    "changes": [
+      "The Rabbit Ears admin's Credits page now lists Radarr and Sonarr under the bridge."
+    ]
+  },
+  {
     "date": "2026-12-22",
     "changes": [
       "The Media managers page in the Rabbit Ears admin is now Bridge."
